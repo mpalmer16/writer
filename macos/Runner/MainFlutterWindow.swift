@@ -10,7 +10,18 @@ class MainFlutterWindow: NSWindow {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
-    self.setFrame(windowFrame, display: true)
+    if let screen = self.screen ?? NSScreen.main {
+      let visible = screen.visibleFrame
+      let targetWidth = visible.width * 0.66
+      let targetHeight = visible.height * 0.66
+      let width = min(max(800, targetWidth), visible.width)
+      let height = min(max(600, targetHeight), visible.height)
+      let originX = visible.midX - width / 2
+      let originY = visible.midY - height / 2
+      self.setFrame(NSRect(x: originX, y: originY, width: width, height: height), display: true)
+    } else {
+      self.setFrame(windowFrame, display: true)
+    }
 
     let channel = FlutterMethodChannel(name: windowChannel, binaryMessenger: flutterViewController.engine.binaryMessenger)
     channel.setMethodCallHandler { [weak self] call, result in

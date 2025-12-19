@@ -59,7 +59,7 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _typingBold = false;
   bool _typingItalic = false;
   String _fontFamily = _fontChoices[1];
-  double _listMaxWidth = 740;
+  double _listMaxWidth = 0;
 
   static const List<String> _fontChoices = [
     'Palatino',
@@ -944,7 +944,7 @@ class _EditorScreenState extends State<EditorScreen> {
       _typingBold = false;
       _typingItalic = false;
       _fontFamily = _fontChoices.first;
-      _listMaxWidth = 740;
+      _listMaxWidth = 0;
     });
   }
 
@@ -1247,70 +1247,79 @@ class _EditorScreenState extends State<EditorScreen> {
                 AnimatedPadding(
                   duration: const Duration(milliseconds: 200),
                   curve: Curves.easeOutCubic,
-                  padding: EdgeInsets.fromLTRB(_browserOpen ? _drawerWidth + 16 : 16, 22, 16, 18),
-                  child: Align(
-                    alignment: Alignment.topCenter,
-                    child: ConstrainedBox(
-                      constraints: isList
-                          ? BoxConstraints(maxWidth: _listMaxWidth)
-                          : const BoxConstraints(),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: _editorFocus.hasFocus
-                                ? colors.border.withValues(alpha: 0.45)
-                                : colors.borderSoft,
-                          ),
-                          color: colors.surface.withValues(alpha: 0.34),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(18),
-                          child: Stack(
-                            children: [
-                              Positioned.fill(
-                                child: IgnorePointer(
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: [
-                                          colors.accent.withValues(alpha: 0.045),
-                                          colors.accent2.withValues(alpha: 0.03),
-                                          Colors.transparent,
-                                        ],
+                  padding: EdgeInsets.fromLTRB(_browserOpen ? _drawerWidth + 16 : 16, 16, 16, 16),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final available = constraints.maxWidth;
+                      final maxWidth = isList
+                          ? (_listMaxWidth <= 0
+                              ? available
+                              : _listMaxWidth.clamp(540, available))
+                              .toDouble()
+                          : available.toDouble();
+                      return Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: maxWidth),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: _editorFocus.hasFocus
+                                    ? colors.border.withValues(alpha: 0.45)
+                                    : colors.borderSoft,
+                              ),
+                              color: colors.surface.withValues(alpha: 0.34),
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(18),
+                              child: Stack(
+                                children: [
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            begin: Alignment.topLeft,
+                                            end: Alignment.bottomRight,
+                                            colors: [
+                                              colors.accent.withValues(alpha: 0.045),
+                                              colors.accent2.withValues(alpha: 0.03),
+                                              Colors.transparent,
+                                            ],
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(28, 26, 28, 22),
-                                child: TextField(
-                                  controller: _controller,
-                                  focusNode: _editorFocus,
-                                  maxLines: null,
-                                  expands: true,
-                                  keyboardType: TextInputType.multiline,
-                                  decoration: InputDecoration(
-                                    border: InputBorder.none,
-                                    hintText: 'Start writing…',
-                                    hintStyle: TextStyle(
-                                      color: colors.textFaint.withValues(alpha: 0.72),
-                                      height: 1.62,
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(28, 26, 28, 22),
+                                    child: TextField(
+                                      controller: _controller,
+                                      focusNode: _editorFocus,
+                                      maxLines: null,
+                                      expands: true,
+                                      keyboardType: TextInputType.multiline,
+                                      decoration: InputDecoration(
+                                        border: InputBorder.none,
+                                      hintText: 'write…',
+                                        hintStyle: TextStyle(
+                                          color: colors.textFaint.withValues(alpha: 0.72),
+                                          height: 1.62,
+                                        ),
+                                      ),
+                                      style: editorStyle,
+                                      cursorWidth: 1.6,
+                                      cursorHeight: cursorHeight,
                                     ),
                                   ),
-                                  style: editorStyle,
-                                  cursorWidth: 1.6,
-                                  cursorHeight: cursorHeight,
-                                ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 ),
 
@@ -1355,6 +1364,7 @@ class _EditorScreenState extends State<EditorScreen> {
                               onFontFamilySelected: _setFontFamily,
                               isList: isList,
                               listMaxWidth: _listMaxWidth,
+                              onListWidthAuto: () => setState(() => _listMaxWidth = 0),
                               onListWidthChanged: (value) => setState(() => _listMaxWidth = value),
                               onLineHeightMenuOpen: _onLineHeightMenuOpen,
                               onLineHeightMenuClosed: _onLineHeightMenuClosed,
@@ -1773,6 +1783,7 @@ class _FormatMenuPill extends StatelessWidget {
     required this.onFontFamilySelected,
     required this.isList,
     required this.listMaxWidth,
+    required this.onListWidthAuto,
     required this.onListWidthChanged,
     required this.onLineHeightMenuOpen,
     required this.onLineHeightMenuClosed,
@@ -1794,6 +1805,7 @@ class _FormatMenuPill extends StatelessWidget {
   final ValueChanged<String> onFontFamilySelected;
   final bool isList;
   final double listMaxWidth;
+  final VoidCallback onListWidthAuto;
   final ValueChanged<double> onListWidthChanged;
   final VoidCallback onLineHeightMenuOpen;
   final VoidCallback onLineHeightMenuClosed;
@@ -1820,6 +1832,7 @@ class _FormatMenuPill extends StatelessWidget {
           if (isList) ...[
             _WidthMenu(
               value: listMaxWidth,
+              onAuto: onListWidthAuto,
               onChanged: onListWidthChanged,
             ),
             const SizedBox(width: 6),
@@ -2125,10 +2138,12 @@ class _FontMenu extends StatelessWidget {
 class _WidthMenu extends StatelessWidget {
   const _WidthMenu({
     required this.value,
+    required this.onAuto,
     required this.onChanged,
   });
 
   final double value;
+  final VoidCallback onAuto;
   final ValueChanged<double> onChanged;
 
   @override
@@ -2143,12 +2158,13 @@ class _WidthMenu extends StatelessWidget {
             builder: (context) {
               return _WidthDialog(
                 initialValue: value,
+                onAuto: onAuto,
                 onChanged: onChanged,
               );
             },
           );
         },
-        child: _WidthPill(label: '${value.toStringAsFixed(0)}px'),
+        child: _WidthPill(label: value <= 0 ? 'Auto' : '${value.toStringAsFixed(0)}px'),
       ),
     );
   }
@@ -2190,10 +2206,12 @@ class _WidthPill extends StatelessWidget {
 class _WidthDialog extends StatefulWidget {
   const _WidthDialog({
     required this.initialValue,
+    required this.onAuto,
     required this.onChanged,
   });
 
   final double initialValue;
+  final VoidCallback onAuto;
   final ValueChanged<double> onChanged;
 
   @override
@@ -2206,7 +2224,7 @@ class _WidthDialogState extends State<_WidthDialog> {
   @override
   void initState() {
     super.initState();
-    _localValue = widget.initialValue.clamp(540, 980).toDouble();
+    _localValue = (widget.initialValue <= 0 ? 740 : widget.initialValue).clamp(540, 980).toDouble();
   }
 
   @override
@@ -2221,6 +2239,16 @@ class _WidthDialogState extends State<_WidthDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () {
+                  widget.onAuto();
+                  setState(() => _localValue = 740);
+                },
+                child: const Text('Auto'),
+              ),
+            ),
             Slider(
               min: 540,
               max: 980,
