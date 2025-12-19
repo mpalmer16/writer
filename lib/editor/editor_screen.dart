@@ -29,6 +29,14 @@ class EditorScreen extends StatefulWidget {
 class _EditorScreenState extends State<EditorScreen> {
   static const MethodChannel _windowChannel = MethodChannel('writer/window');
   static const double _drawerWidth = 280;
+  static const String _metaTypeKey = 'type';
+  static const String _metaTitleKey = 'title';
+  static const String _metaDateKey = 'date';
+  static const Set<String> _knownMetaKeys = {
+    _metaTypeKey,
+    _metaTitleKey,
+    _metaDateKey,
+  };
   final _controller = ZenTextController();
   final _editorFocus = FocusNode();
 
@@ -70,15 +78,18 @@ class _EditorScreenState extends State<EditorScreen> {
   final Map<String, List<_FileNode>> _childrenCache = {};
   final Set<String> _expandedDirs = {};
   final Map<String, String> _meta = {
-    'type': 'list',
-    'title': '',
-    'date': '',
+    _metaTypeKey: 'list',
+    _metaTitleKey: '',
+    _metaDateKey: '',
   };
   bool _titleAuto = true;
   List<String> _tags = [];
 
   ZenThemeColors get _colors =>
       Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
+
+  String get _fileType => (_meta[_metaTypeKey] ?? '').trim().toLowerCase();
+  bool get _isList => _fileType == 'list';
 
   @override
   void initState() {
@@ -172,8 +183,8 @@ class _EditorScreenState extends State<EditorScreen> {
 
   String get _displayName {
     final path = _filePath;
-    if ((_meta['type'] ?? '').trim().toLowerCase() == 'list') {
-      final title = (_meta['title'] ?? '').trim();
+    if (_isList) {
+      final title = (_meta[_metaTitleKey] ?? '').trim();
       if (title.isNotEmpty) return title;
     }
     if (path == null || path.trim().isEmpty) return 'Untitled';
@@ -426,34 +437,37 @@ class _EditorScreenState extends State<EditorScreen> {
   void _resetMetadata() {
     final date = _currentDateString();
     setState(() {
-      _meta['type'] = _meta['type']?.isNotEmpty == true ? _meta['type']! : 'list';
-      _meta['title'] = '';
-      _meta['date'] = date;
+      _meta[_metaTypeKey] =
+          _meta[_metaTypeKey]?.isNotEmpty == true ? _meta[_metaTypeKey]! : 'list';
+      _meta[_metaTitleKey] = '';
+      _meta[_metaDateKey] = date;
       _tags = [];
       _titleAuto = true;
     });
   }
 
   void _ensureMetadataDefaults(String body) {
-    if ((_meta['type'] ?? '').trim().toLowerCase() != 'list') return;
-    if ((_meta['date'] ?? '').trim().isEmpty) {
-      _meta['date'] = _currentDateString();
+    if (!_isList) return;
+    if ((_meta[_metaDateKey] ?? '').trim().isEmpty) {
+      _meta[_metaDateKey] = _currentDateString();
     }
-    if ((_meta['type'] ?? '').trim().isEmpty) {
-      _meta['type'] = 'list';
+    if ((_meta[_metaTypeKey] ?? '').trim().isEmpty) {
+      _meta[_metaTypeKey] = 'list';
     }
-    if (_titleAuto && ((_meta['title'] ?? '').trim().isEmpty || _meta['title'] == 'Untitled')) {
+    if (_titleAuto &&
+        ((_meta[_metaTitleKey] ?? '').trim().isEmpty ||
+            _meta[_metaTitleKey] == 'Untitled')) {
       final derived = _deriveTitle(body);
-      _meta['title'] = derived.isEmpty ? 'Untitled' : derived;
+      _meta[_metaTitleKey] = derived.isEmpty ? 'Untitled' : derived;
     }
   }
 
   void _syncTitleFromBody() {
     if (!_titleAuto) return;
-    if ((_meta['type'] ?? '').trim().toLowerCase() != 'list') return;
+    if (!_isList) return;
     final derived = _deriveTitle(_controller.text);
     if (derived.isEmpty) return;
-    setState(() => _meta['title'] = derived);
+    setState(() => _meta[_metaTitleKey] = derived);
   }
 
   String _currentDateString() {
@@ -473,13 +487,14 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   String _suggestFileName() {
-    final type = (_meta['type'] ?? '').trim().toLowerCase();
-    if (type != 'list') {
+    if (!_isList) {
       return 'untitled.txt';
     }
-    final date = (_meta['date'] ?? '').trim();
+    final date = (_meta[_metaDateKey] ?? '').trim();
     final base = (date.isEmpty || date.toLowerCase() == 'unknown') ? 'undated' : date;
-    final title = (_meta['title'] ?? '').trim().isEmpty ? _deriveTitle(_controller.text) : _meta['title']!;
+    final title = (_meta[_metaTitleKey] ?? '').trim().isEmpty
+        ? _deriveTitle(_controller.text)
+        : _meta[_metaTitleKey]!;
     final slug = _slugFromTitle(title);
     return '${base}__${slug}.md';
   }
@@ -514,7 +529,7 @@ class _EditorScreenState extends State<EditorScreen> {
           final value = line.substring(line.indexOf(':') + 1).trim();
           if (key == 'tags') {
             tags.addAll(_parseTags(value));
-          } else if (_meta.containsKey(key)) {
+          } else if (_knownMetaKeys.contains(key)) {
             meta[key] = _stripQuotes(value);
           }
         }
@@ -537,7 +552,7 @@ class _EditorScreenState extends State<EditorScreen> {
     }
 
     if (meta.isEmpty && fenceStart == -1) {
-      meta['type'] = 'text';
+      meta[_metaTypeKey] = 'text';
     }
 
     return _ParsedDocument(body: body, meta: meta, tags: tags);
@@ -565,15 +580,15 @@ class _EditorScreenState extends State<EditorScreen> {
         _meta[entry.key] = entry.value;
       }
       _tags = parsed.tags;
-      _titleAuto = (_meta['title'] ?? '').trim().isEmpty;
-      if (_titleAuto && (_meta['type'] ?? '').trim().toLowerCase() == 'list') {
-        _meta['title'] = _deriveTitle(parsed.body);
+      _titleAuto = (_meta[_metaTitleKey] ?? '').trim().isEmpty;
+      if (_titleAuto && _isList) {
+        _meta[_metaTitleKey] = _deriveTitle(parsed.body);
       }
     });
   }
 
   String _serializeDocument(String body) {
-    if ((_meta['type'] ?? '').trim().toLowerCase() != 'list') {
+    if (!_isList) {
       return body;
     }
     final buffer = StringBuffer();
@@ -1009,9 +1024,9 @@ class _EditorScreenState extends State<EditorScreen> {
     _syncTitleFromBody();
     final metaDraft = Map<String, String>.from(_meta);
     final tagsDraft = List<String>.from(_tags);
-    var typeValue = metaDraft['type'] ?? '';
-    var titleValue = metaDraft['title'] ?? '';
-    var dateValue = metaDraft['date'] ?? '';
+    var typeValue = metaDraft[_metaTypeKey] ?? '';
+    var titleValue = metaDraft[_metaTitleKey] ?? '';
+    var dateValue = metaDraft[_metaDateKey] ?? '';
     final tagController = TextEditingController();
     bool changed = false;
     final types = ['list', 'text'];
@@ -1100,9 +1115,9 @@ class _EditorScreenState extends State<EditorScreen> {
                 ),
                 FilledButton(
                   onPressed: () {
-                    metaDraft['type'] = typeValue.trim();
-                    metaDraft['title'] = titleValue.trim();
-                    metaDraft['date'] = dateValue.trim();
+                    metaDraft[_metaTypeKey] = typeValue.trim();
+                    metaDraft[_metaTitleKey] = titleValue.trim();
+                    metaDraft[_metaDateKey] = dateValue.trim();
                     Navigator.of(context).pop();
                   },
                   child: const Text('Apply'),
@@ -1124,7 +1139,7 @@ class _EditorScreenState extends State<EditorScreen> {
         ..clear()
         ..addAll(metaDraft);
       _tags = tagsDraft;
-      _titleAuto = metaDraft['title']?.trim().isEmpty ?? true;
+      _titleAuto = metaDraft[_metaTitleKey]?.trim().isEmpty ?? true;
     });
 
     tagController.dispose();
@@ -1157,7 +1172,7 @@ class _EditorScreenState extends State<EditorScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = _colors;
-    final isList = (_meta['type'] ?? '').trim().toLowerCase() == 'list';
+    final isList = _isList;
     final shortcuts = <ShortcutActivator, Intent>{
       const SingleActivator(LogicalKeyboardKey.keyN, meta: true): const _NewIntent(),
       const SingleActivator(LogicalKeyboardKey.keyO, meta: true): const _OpenIntent(),
@@ -1419,7 +1434,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           onThemeMenuClosed: _onThemeMenuClosed,
                           writingFolder: _writingFolder,
                           onChangeFolder: _setWritingFolder,
-                          fileType: (_meta['type'] ?? '').trim().toLowerCase(),
+                          fileType: _fileType,
                         ),
                       ),
                     ),
