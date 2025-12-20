@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../zen/zen_theme.dart';
 
 class ZenTextController extends TextEditingController {
-  ZenTextController({String? text}) : super(text: text);
+  ZenTextController({super.text});
 
   @override
   TextSpan buildTextSpan({

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'zen_text_controller.dart';
+import '../weather/weather_service.dart';
 import '../zen/noise_overlay.dart';
 import '../zen/zen_theme.dart';
 
@@ -68,6 +69,13 @@ class _EditorScreenState extends State<EditorScreen> {
     'Georgia',
   ];
 
+  final WeatherService _weatherService = WeatherService();
+  WeatherSnapshot? _weather;
+  bool _weatherLoading = false;
+  bool _weatherMenuOpen = false;
+  List<WeatherLocation> _weatherLocations = [];
+  String? _weatherLocationId;
+
   String? _filePath;
   bool _dirty = false;
   bool _suppressDirty = false;
@@ -113,6 +121,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _bottomChromeHideTimer?.cancel();
     _controller.dispose();
     _editorFocus.dispose();
+    _weatherService.dispose();
     super.dispose();
   }
 
@@ -153,12 +162,26 @@ class _EditorScreenState extends State<EditorScreen> {
         final data = jsonDecode(raw) as Map<String, dynamic>;
         final folder = data['writingFolder'] as String?;
         final recent = (data['recentFiles'] as List<dynamic>?)?.whereType<String>().toList() ?? [];
+        final rawWeather = data['weatherLocations'] as List<dynamic>?;
+        final weatherLocations = <WeatherLocation>[];
+        if (rawWeather != null) {
+          for (final entry in rawWeather) {
+            if (entry is Map<String, dynamic>) {
+              try {
+                weatherLocations.add(WeatherLocation.fromJson(entry));
+              } catch (_) {}
+            }
+          }
+        }
+        final weatherSelected = data['weatherSelected'] as String?;
         if (mounted) {
           setState(() {
             _writingFolder = folder?.trim().isNotEmpty == true
                 ? _normalizePath(folder!.trim())
                 : _defaultDocumentsPath('');
             _recentFiles = recent;
+            _weatherLocations = weatherLocations;
+            _weatherLocationId = weatherSelected;
           });
         }
       } catch (_) {}
@@ -169,6 +192,7 @@ class _EditorScreenState extends State<EditorScreen> {
     }
 
     await _loadRootNodes();
+    await _refreshWeather(initial: true);
   }
 
   Future<void> _saveConfig() async {
@@ -177,6 +201,8 @@ class _EditorScreenState extends State<EditorScreen> {
     final payload = <String, dynamic>{
       'writingFolder': _writingFolder,
       'recentFiles': _recentFiles,
+      'weatherLocations': _weatherLocations.map((loc) => loc.toJson()).toList(),
+      'weatherSelected': _weatherLocationId,
     };
     await configFile.writeAsString(jsonEncode(payload));
   }
@@ -238,6 +264,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
     final name = path.split(Platform.pathSeparator).last;
     final colors = _colors;
+    if (!mounted) return;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) {
@@ -496,7 +523,7 @@ class _EditorScreenState extends State<EditorScreen> {
         ? _deriveTitle(_controller.text)
         : _meta[_metaTitleKey]!;
     final slug = _slugFromTitle(title);
-    return '${base}__${slug}.md';
+    return '${base}__$slug.md';
   }
 
   String _slugFromTitle(String title) {
@@ -862,6 +889,172 @@ class _EditorScreenState extends State<EditorScreen> {
     messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 
+  WeatherLocation? _resolveSelectedWeatherLocation() {
+    if (_weatherLocations.isEmpty) return null;
+    if (_weatherLocationId == null || _weatherLocationId!.isEmpty) {
+      return _weatherLocations.first;
+    }
+    for (final location in _weatherLocations) {
+      if (location.id == _weatherLocationId) return location;
+    }
+    return _weatherLocations.first;
+  }
+
+  Future<void> _refreshWeather({bool initial = false}) async {
+    final selected = _resolveSelectedWeatherLocation();
+    if (selected == null) return;
+    if (_weatherLocationId != selected.id) {
+      if (mounted) {
+        setState(() => _weatherLocationId = selected.id);
+      }
+      await _saveConfig();
+    }
+    if (mounted) {
+      setState(() => _weatherLoading = true);
+    }
+    try {
+      final snapshot = await _weatherService.fetchCurrent(selected);
+      if (!mounted) return;
+      setState(() => _weather = snapshot);
+    } catch (e) {
+      if (!initial && mounted) {
+        _showToast('Could not refresh weather. ${e.runtimeType}');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _weatherLoading = false);
+      }
+    }
+  }
+
+  Future<void> _setWeatherLocation(WeatherLocation location) async {
+    if (_weatherLocationId == location.id) return;
+    if (mounted) {
+      setState(() => _weatherLocationId = location.id);
+    }
+    await _saveConfig();
+    await _refreshWeather();
+  }
+
+  Future<void> _promptAddWeatherLocation() async {
+    final zipController = TextEditingController();
+    final labelController = TextEditingController();
+    _WeatherAddResult? result;
+    try {
+      result = await showDialog<_WeatherAddResult>(
+        context: context,
+        builder: (context) {
+          final colors = _colors;
+          return AlertDialog(
+            backgroundColor: colors.surface2,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            title: const Text('Add location'),
+            content: SizedBox(
+              width: 360,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: zipController,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'Zip code',
+                      filled: true,
+                      fillColor: colors.surface.withValues(alpha: 0.5),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: colors.borderSoft),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: colors.borderSoft),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: colors.border),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: labelController,
+                    decoration: InputDecoration(
+                      labelText: 'Label (optional)',
+                      filled: true,
+                      fillColor: colors.surface.withValues(alpha: 0.5),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: colors.borderSoft),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: colors.borderSoft),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: colors.border),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  Navigator.of(context).pop(
+                    _WeatherAddResult(
+                      zip: zipController.text,
+                      label: labelController.text,
+                    ),
+                  );
+                },
+                child: const Text('Add'),
+              ),
+            ],
+          );
+        },
+      );
+    } finally {
+      zipController.dispose();
+      labelController.dispose();
+    }
+
+    if (result == null) return;
+    final zip = result.zip.trim();
+    if (zip.isEmpty) return;
+    if (mounted) {
+      setState(() => _weatherLoading = true);
+    }
+    try {
+      final location = await _weatherService.locationFromZip(zip, label: result.label);
+      if (!mounted) return;
+      setState(() {
+        final existing = _weatherLocations.indexWhere((loc) => loc.id == location.id);
+        if (existing >= 0) {
+          _weatherLocations[existing] = location;
+        } else {
+          _weatherLocations.add(location);
+        }
+        _weatherLocationId = location.id;
+      });
+      await _saveConfig();
+      await _refreshWeather();
+    } catch (e) {
+      if (mounted) {
+        _showToast('Could not add that location. ${e.runtimeType}');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _weatherLoading = false);
+      }
+    }
+  }
+
   void _bumpFontSize(double delta) {
     setState(() {
       _fontSize = (_fontSize + delta).clamp(12.0, 34.0);
@@ -985,6 +1178,21 @@ class _EditorScreenState extends State<EditorScreen> {
   void _onThemeMenuClosed() {
     if (!_themeMenuOpen) return;
     setState(() => _themeMenuOpen = false);
+    _scheduleHideBottomChrome();
+  }
+
+  void _onWeatherMenuOpen() {
+    _bottomChromeHideTimer?.cancel();
+    if (_bottomChromeVisible && _weatherMenuOpen) return;
+    setState(() {
+      _weatherMenuOpen = true;
+      _bottomChromeVisible = true;
+    });
+  }
+
+  void _onWeatherMenuClosed() {
+    if (!_weatherMenuOpen) return;
+    setState(() => _weatherMenuOpen = false);
     _scheduleHideBottomChrome();
   }
 
@@ -1162,7 +1370,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
   void _scheduleHideBottomChrome() {
     _bottomChromeHideTimer?.cancel();
-    if (_themeMenuOpen) return;
+    if (_themeMenuOpen || _weatherMenuOpen) return;
     _bottomChromeHideTimer = Timer(const Duration(milliseconds: 850), () {
       if (!mounted) return;
       setState(() => _bottomChromeVisible = false);
@@ -1435,13 +1643,20 @@ class _EditorScreenState extends State<EditorScreen> {
                         child: _StatusBar(
                           words: _metrics.words,
                           characters: _metrics.characters,
-                          hint:
-                              '⌘S Save  •  ⌘O Open  •  ⌘N New  •  ⌘⇧S Save As  •  ⌘+/- Font  •  ⌘B Bold  •  ⌘I Italic',
                           themeIndex: widget.themeIndex,
                           themeOptions: widget.themeOptions,
                           onThemeSelected: widget.onThemeSelected,
                           onThemeMenuOpen: _onThemeMenuOpen,
                           onThemeMenuClosed: _onThemeMenuClosed,
+                          weather: _weather,
+                          weatherLoading: _weatherLoading,
+                          weatherLocations: _weatherLocations,
+                          selectedWeatherId: _weatherLocationId,
+                          onWeatherSelected: _setWeatherLocation,
+                          onWeatherRefresh: _refreshWeather,
+                          onWeatherAdd: _promptAddWeatherLocation,
+                          onWeatherMenuOpen: _onWeatherMenuOpen,
+                          onWeatherMenuClosed: _onWeatherMenuClosed,
                           writingFolder: _writingFolder,
                           onChangeFolder: _setWritingFolder,
                           fileType: _fileType,
@@ -1936,6 +2151,314 @@ class _ThemeMenuButton extends StatelessWidget {
   }
 }
 
+enum _WeatherMenuAction { add, refresh }
+
+class _WeatherMenuButton extends StatelessWidget {
+  const _WeatherMenuButton({
+    required this.weather,
+    required this.loading,
+    required this.locations,
+    required this.selectedId,
+    required this.onSelected,
+    required this.onRefresh,
+    required this.onAddLocation,
+    required this.onMenuOpen,
+    required this.onMenuClosed,
+  });
+
+  final WeatherSnapshot? weather;
+  final bool loading;
+  final List<WeatherLocation> locations;
+  final String? selectedId;
+  final ValueChanged<WeatherLocation> onSelected;
+  final VoidCallback onRefresh;
+  final VoidCallback onAddLocation;
+  final VoidCallback onMenuOpen;
+  final VoidCallback onMenuClosed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
+    final tooltip = _weatherTooltip();
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        onTapDown: (details) async {
+          onMenuOpen();
+          Object? result;
+          try {
+            final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+            final position = RelativeRect.fromLTRB(
+              details.globalPosition.dx,
+              details.globalPosition.dy + 8,
+              overlay.size.width - details.globalPosition.dx,
+              overlay.size.height - details.globalPosition.dy,
+            );
+            result = await showMenu<Object>(
+              context: context,
+              position: position,
+              color: colors.surface2.withValues(alpha: 0.96),
+              constraints: const BoxConstraints(minWidth: 180, maxWidth: 240),
+              items: _buildMenuItems(context),
+            );
+          } finally {
+            onMenuClosed();
+          }
+
+          if (result == null) return;
+          if (result is WeatherLocation) {
+            onSelected(result);
+            return;
+          }
+          if (result == _WeatherMenuAction.refresh) {
+            onRefresh();
+          } else if (result == _WeatherMenuAction.add) {
+            onAddLocation();
+          }
+        },
+        child: _WeatherPill(
+          icon: _iconForWeather(weather),
+          loading: loading,
+          highlight: weather != null,
+        ),
+      ),
+    );
+  }
+
+  List<PopupMenuEntry<Object>> _buildMenuItems(BuildContext context) {
+    final theme = Theme.of(context);
+    final style = theme.textTheme.bodySmall;
+    final entries = <PopupMenuEntry<Object>>[];
+
+    if (weather != null) {
+      final currentTemp = weather!.currentTemperature;
+      final currentUnit = weather!.currentTemperatureUnit;
+      final currentSummary = weather!.currentConditions;
+      final nowLine = currentTemp != null ? '$currentTemp$currentUnit • $currentSummary' : currentSummary;
+      final unit = weather!.forecastTemperatureUnit;
+      final highLabel = weather!.forecastHigh != null ? '${weather!.forecastHigh}$unit' : '--';
+      final lowLabel = weather!.forecastLow != null ? '${weather!.forecastLow}$unit' : '--';
+      final todayLine = 'High $highLabel  Low $lowLabel';
+      final forecastSummary = weather!.forecastSummary;
+
+      entries.add(
+        PopupMenuItem<Object>(
+          enabled: false,
+          child: _WeatherMenuRow(
+            label: 'Now',
+            value: nowLine,
+            style: style,
+          ),
+        ),
+      );
+      entries.add(
+        PopupMenuItem<Object>(
+          enabled: false,
+          child: _WeatherMenuRow(
+            label: 'Today',
+            value: todayLine,
+            trailing: forecastSummary,
+            style: style,
+          ),
+        ),
+      );
+      entries.add(const PopupMenuDivider(height: 8));
+    }
+
+    if (locations.isEmpty) {
+      entries.add(
+        PopupMenuItem<Object>(
+          enabled: false,
+          child: Text('No locations yet', style: style),
+        ),
+      );
+    } else {
+      for (final location in locations) {
+        final label = location.zip?.isNotEmpty == true
+            ? '${location.name} (${location.zip})'
+            : location.name;
+        entries.add(
+          PopupMenuItem<Object>(
+            value: location,
+            child: Row(
+              children: [
+                Icon(
+                  location.id == selectedId ? Icons.check_rounded : Icons.place_rounded,
+                  size: 16,
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: Text(label, style: style)),
+              ],
+            ),
+          ),
+        );
+      }
+    }
+
+    entries.add(const PopupMenuDivider(height: 8));
+    entries.add(
+      PopupMenuItem<Object>(
+        value: _WeatherMenuAction.add,
+        child: Row(
+          children: [
+            const Icon(Icons.add_location_alt_rounded, size: 16),
+            const SizedBox(width: 8),
+            Text('Add location…', style: style),
+          ],
+        ),
+      ),
+    );
+
+    if (locations.isNotEmpty) {
+      entries.add(
+        PopupMenuItem<Object>(
+          value: _WeatherMenuAction.refresh,
+          child: Row(
+            children: [
+              const Icon(Icons.refresh_rounded, size: 16),
+              const SizedBox(width: 8),
+              Text('Refresh', style: style),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return entries;
+  }
+
+  String _weatherTooltip() {
+    if (weather == null) {
+      return locations.isEmpty ? 'Add a weather location' : 'Weather unavailable';
+    }
+    final temp = weather!.currentTemperature != null
+        ? '${weather!.currentTemperature}${weather!.currentTemperatureUnit}'
+        : weather!.forecastHigh != null
+            ? '${weather!.forecastHigh}${weather!.forecastTemperatureUnit}'
+            : '--';
+    final summary =
+        weather!.currentTemperature != null ? weather!.currentConditions : weather!.forecastSummary;
+    return '${weather!.locationName} • $temp • $summary';
+  }
+
+  IconData _iconForWeather(WeatherSnapshot? snapshot) {
+    if (snapshot == null) return Icons.cloud_off_rounded;
+    final text = snapshot.currentConditions.toLowerCase().isNotEmpty
+        ? snapshot.currentConditions.toLowerCase()
+        : snapshot.forecastSummary.toLowerCase();
+    if (text.contains('thunder')) return Icons.thunderstorm_rounded;
+    if (text.contains('snow') || text.contains('sleet') || text.contains('ice')) {
+      return Icons.ac_unit_rounded;
+    }
+    if (text.contains('rain') || text.contains('showers')) {
+      return Icons.grain_rounded;
+    }
+    if (text.contains('fog') || text.contains('haze') || text.contains('smoke')) {
+      return Icons.blur_on_rounded;
+    }
+    if (text.contains('cloud')) return Icons.cloud_rounded;
+    if (text.contains('clear') || text.contains('sun')) {
+      return snapshot.isDaytime ? Icons.wb_sunny_rounded : Icons.nights_stay_rounded;
+    }
+    return Icons.cloud_rounded;
+  }
+}
+
+class _WeatherPill extends StatelessWidget {
+  const _WeatherPill({
+    required this.icon,
+    required this.loading,
+    required this.highlight,
+  });
+
+  final IconData icon;
+  final bool loading;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
+    final accent = colors.accent.withValues(alpha: 0.9);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: highlight ? colors.accent.withValues(alpha: 0.24) : colors.surface2.withValues(alpha: 0.2),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: highlight ? colors.accent.withValues(alpha: 0.7) : colors.borderSoft),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: SizedBox(
+          width: 16,
+          height: 16,
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            child: loading
+                ? CircularProgressIndicator(
+                    strokeWidth: 2,
+                    valueColor: AlwaysStoppedAnimation(highlight ? accent : colors.textMuted),
+                  )
+                : Icon(
+                    icon,
+                    size: 16,
+                    color: highlight ? accent : colors.textMuted.withValues(alpha: 0.95),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WeatherMenuRow extends StatelessWidget {
+  const _WeatherMenuRow({
+    required this.label,
+    required this.value,
+    this.trailing,
+    required this.style,
+  });
+
+  final String label;
+  final String value;
+  final String? trailing;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
+    final labelStyle = style?.copyWith(
+          color: colors.textMuted.withValues(alpha: 0.75),
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.4,
+        ) ??
+        TextStyle(
+          color: colors.textMuted.withValues(alpha: 0.75),
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.4,
+        );
+    final valueStyle = style?.copyWith(
+          color: colors.text.withValues(alpha: 0.95),
+        ) ??
+        TextStyle(color: colors.text.withValues(alpha: 0.95));
+    final trailingStyle = style?.copyWith(
+          color: colors.textFaint.withValues(alpha: 0.85),
+        ) ??
+        TextStyle(color: colors.textFaint.withValues(alpha: 0.85));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label.toUpperCase(), style: labelStyle),
+        const SizedBox(height: 2),
+        Text(value, style: valueStyle),
+        if (trailing != null && trailing!.trim().isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(trailing!, style: trailingStyle),
+        ],
+      ],
+    );
+  }
+}
+
 class _LineHeightMenu extends StatelessWidget {
   const _LineHeightMenu({
     required this.value,
@@ -2148,7 +2671,6 @@ class _WidthMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
     return Tooltip(
       message: 'Line width',
       child: GestureDetector(
@@ -2363,54 +2885,6 @@ class _ThemeSwatchCircle extends StatelessWidget {
   }
 }
 
-class _StepperPill extends StatelessWidget {
-  const _StepperPill({
-    required this.left,
-    required this.label,
-    required this.tooltip,
-    required this.right,
-  });
-
-  final Widget left;
-  final String label;
-  final String tooltip;
-  final Widget right;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
-    final style = Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: colors.textMuted.withValues(alpha: 0.9),
-          letterSpacing: 0.25,
-        );
-
-    return Tooltip(
-      message: tooltip,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.surface2.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: colors.borderSoft),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              left,
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Text(label, style: style),
-              ),
-              right,
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _ToggleMenuIconButton extends StatelessWidget {
   const _ToggleMenuIconButton({
     required this.toggled,
@@ -2448,12 +2922,20 @@ class _StatusBar extends StatelessWidget {
   const _StatusBar({
     required this.words,
     required this.characters,
-    required this.hint,
     required this.themeIndex,
     required this.themeOptions,
     required this.onThemeSelected,
     required this.onThemeMenuOpen,
     required this.onThemeMenuClosed,
+    required this.weather,
+    required this.weatherLoading,
+    required this.weatherLocations,
+    required this.selectedWeatherId,
+    required this.onWeatherSelected,
+    required this.onWeatherRefresh,
+    required this.onWeatherAdd,
+    required this.onWeatherMenuOpen,
+    required this.onWeatherMenuClosed,
     required this.writingFolder,
     required this.onChangeFolder,
     required this.fileType,
@@ -2461,12 +2943,20 @@ class _StatusBar extends StatelessWidget {
 
   final int words;
   final int characters;
-  final String hint;
   final int themeIndex;
   final List<ZenThemeColors> themeOptions;
   final ValueChanged<int> onThemeSelected;
   final VoidCallback onThemeMenuOpen;
   final VoidCallback onThemeMenuClosed;
+  final WeatherSnapshot? weather;
+  final bool weatherLoading;
+  final List<WeatherLocation> weatherLocations;
+  final String? selectedWeatherId;
+  final ValueChanged<WeatherLocation> onWeatherSelected;
+  final Future<void> Function({bool initial}) onWeatherRefresh;
+  final VoidCallback onWeatherAdd;
+  final VoidCallback onWeatherMenuOpen;
+  final VoidCallback onWeatherMenuClosed;
   final String writingFolder;
   final VoidCallback onChangeFolder;
   final String fileType;
@@ -2486,20 +2976,19 @@ class _StatusBar extends StatelessWidget {
         Text('$characters chars', style: style),
         const SizedBox(width: 10),
         _TypePill(label: fileType.isEmpty ? 'text' : fileType),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: Text(
-              hint,
-              style: style,
-              maxLines: 1,
-              overflow: TextOverflow.fade,
-              softWrap: false,
-            ),
-          ),
+        const SizedBox(width: 8),
+        _WeatherMenuButton(
+          weather: weather,
+          loading: weatherLoading,
+          locations: weatherLocations,
+          selectedId: selectedWeatherId,
+          onSelected: onWeatherSelected,
+          onRefresh: () => onWeatherRefresh(),
+          onAddLocation: onWeatherAdd,
+          onMenuOpen: onWeatherMenuOpen,
+          onMenuClosed: onWeatherMenuClosed,
         ),
-        const SizedBox(width: 10),
+        const Spacer(),
         _FolderPill(
           label: _folderTagStatic(writingFolder, 1),
           onPressed: onChangeFolder,
@@ -2516,8 +3005,6 @@ class _StatusBar extends StatelessWidget {
     );
   }
 }
-
-String _folderLabelStatic(String path) => _folderTagStatic(path, 1);
 
 String _folderTagStatic(String path, int depth) {
   if (path.trim().isEmpty) return 'No folder';
@@ -2618,6 +3105,16 @@ class _ParsedDocument {
   final String body;
   final Map<String, String> meta;
   final List<String> tags;
+}
+
+class _WeatherAddResult {
+  const _WeatherAddResult({
+    required this.zip,
+    required this.label,
+  });
+
+  final String zip;
+  final String label;
 }
 
 class _NewIntent extends Intent {
