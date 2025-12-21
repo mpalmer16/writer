@@ -56,6 +56,28 @@ class _ZenBackdrop extends StatelessWidget {
   }
 }
 
+class _EditorAccentWash extends StatelessWidget {
+  const _EditorAccentWash();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            colors.accent.withValues(alpha: 0.045),
+            colors.accent2.withValues(alpha: 0.03),
+            Colors.transparent,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _HoverReveal extends StatelessWidget {
   const _HoverReveal({
     required this.visible,

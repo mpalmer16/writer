@@ -51,7 +51,8 @@ class _EditorScreenState extends State<EditorScreen> {
   final _editorFocus = FocusNode();
 
   Timer? _metricsDebounce;
-  TextMetrics _metrics = const TextMetrics(words: 0, characters: 0);
+  final ValueNotifier<TextMetrics> _metricsNotifier =
+      ValueNotifier(const TextMetrics(words: 0, characters: 0));
 
   Timer? _topChromeHideTimer;
   Timer? _bottomChromeHideTimer;
@@ -132,6 +133,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _bottomChromeHideTimer?.cancel();
     _controller.dispose();
     _editorFocus.dispose();
+    _metricsNotifier.dispose();
     _weatherController.dispose();
     super.dispose();
   }
@@ -141,16 +143,18 @@ class _EditorScreenState extends State<EditorScreen> {
     if (!_dirty) {
       setState(() => _dirty = true);
     }
-    _syncTitleFromBody();
     _metricsDebounce?.cancel();
     _metricsDebounce = Timer(const Duration(milliseconds: 120), _recomputeMetrics);
   }
 
   void _recomputeMetrics() {
     final text = _controller.text;
-    setState(() {
-      _metrics = TextMetrics.fromText(text);
-    });
+    final next = TextMetrics.fromText(text);
+    final current = _metricsNotifier.value;
+    if (next.words != current.words || next.characters != current.characters) {
+      _metricsNotifier.value = next;
+    }
+    _syncTitleFromBody();
   }
 
   Future<void> _loadConfig() async {
@@ -416,6 +420,7 @@ class _EditorScreenState extends State<EditorScreen> {
     if (!_isList) return;
     final derived = deriveTitle(_controller.text);
     if (derived.isEmpty) return;
+    if (_meta[_metaTitleKey] == derived) return;
     setState(() => _meta[_metaTitleKey] = derived);
   }
 
@@ -911,12 +916,13 @@ class _EditorScreenState extends State<EditorScreen> {
 
     final theme = Theme.of(context);
     final editorStyle = theme.textTheme.bodyLarge?.copyWith(
-      color: colors.text.withValues(alpha: 0.96),
+      color: colors.text.withValues(alpha: 0.93),
       fontSize: _fontSize,
       height: _lineHeight,
       fontWeight: FontWeight.w400,
       fontStyle: FontStyle.normal,
       fontFamily: _fontFamily,
+      letterSpacing: 0.2,
     );
     final cursorHeight = _fontSize * 1.05;
 
@@ -930,9 +936,9 @@ class _EditorScreenState extends State<EditorScreen> {
             body: Stack(
               fit: StackFit.expand,
               children: [
-                const _ZenBackdrop(),
-                const NoiseOverlay(opacity: 0.07, density: 1.0),
-                const _VignetteOverlay(),
+                const RepaintBoundary(child: _ZenBackdrop()),
+                const RepaintBoundary(child: NoiseOverlay(opacity: 0.07, density: 1.0)),
+                const RepaintBoundary(child: _VignetteOverlay()),
                 _BrowseDrawer(
                   open: _browserOpen,
                   width: _drawerWidth,
@@ -979,42 +985,42 @@ class _EditorScreenState extends State<EditorScreen> {
                               borderRadius: BorderRadius.circular(18),
                               child: Stack(
                                 children: [
-                                  Positioned.fill(
+                                  const Positioned.fill(
                                     child: IgnorePointer(
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          gradient: LinearGradient(
-                                            begin: Alignment.topLeft,
-                                            end: Alignment.bottomRight,
-                                            colors: [
-                                              colors.accent.withValues(alpha: 0.045),
-                                              colors.accent2.withValues(alpha: 0.03),
-                                              Colors.transparent,
-                                            ],
-                                          ),
-                                        ),
+                                      child: RepaintBoundary(
+                                        child: _EditorAccentWash(),
                                       ),
                                     ),
                                   ),
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(28, 26, 28, 22),
-                                    child: TextField(
-                                      controller: _controller,
-                                      focusNode: _editorFocus,
-                                      maxLines: null,
-                                      expands: true,
-                                      keyboardType: TextInputType.multiline,
-                                      decoration: InputDecoration(
-                                        border: InputBorder.none,
-                                      hintText: 'write…',
-                                        hintStyle: TextStyle(
-                                          color: colors.textFaint.withValues(alpha: 0.72),
-                                          height: 1.62,
+                                  RepaintBoundary(
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(28, 26, 28, 22),
+                                      child: TextField(
+                                        controller: _controller,
+                                        focusNode: _editorFocus,
+                                        maxLines: null,
+                                        expands: true,
+                                        keyboardType: TextInputType.multiline,
+                                        textAlignVertical: TextAlignVertical.top,
+                                        strutStyle: StrutStyle(
+                                          fontSize: _fontSize,
+                                          height: _lineHeight,
+                                          forceStrutHeight: true,
                                         ),
+                                        autocorrect: false,
+                                        enableSuggestions: false,
+                                        decoration: InputDecoration(
+                                          border: InputBorder.none,
+                                          hintText: 'write…',
+                                          hintStyle: TextStyle(
+                                            color: colors.textFaint.withValues(alpha: 0.72),
+                                            height: 1.62,
+                                          ),
+                                        ),
+                                        style: editorStyle,
+                                        cursorWidth: 1.6,
+                                        cursorHeight: cursorHeight,
                                       ),
-                                      style: editorStyle,
-                                      cursorWidth: 1.6,
-                                      cursorHeight: cursorHeight,
                                     ),
                                   ),
                                 ],
@@ -1136,26 +1142,31 @@ class _EditorScreenState extends State<EditorScreen> {
                       alignment: Alignment.bottomCenter,
                       fromOffset: const Offset(0, 0.12),
                       child: _BottomPill(
-                        child: _StatusBar(
-                          words: _metrics.words,
-                          characters: _metrics.characters,
-                          themeIndex: widget.themeIndex,
-                          themeOptions: widget.themeOptions,
-                          onThemeSelected: widget.onThemeSelected,
-                          onThemeMenuOpen: _onThemeMenuOpen,
-                          onThemeMenuClosed: _onThemeMenuClosed,
-                          weather: _weatherController.weather,
-                          weatherLoading: _weatherController.loading,
-                          weatherLocations: _weatherController.locations,
-                          selectedWeatherId: _weatherController.selectedId,
-                          onWeatherSelected: _setWeatherLocation,
-                          onWeatherRefresh: _refreshWeather,
-                          onWeatherAdd: _promptAddWeatherLocation,
-                          onWeatherMenuOpen: _onWeatherMenuOpen,
-                          onWeatherMenuClosed: _onWeatherMenuClosed,
-                          writingFolder: _writingFolder,
-                          onChangeFolder: _setWritingFolder,
-                          fileType: _fileType,
+                        child: ValueListenableBuilder<TextMetrics>(
+                          valueListenable: _metricsNotifier,
+                          builder: (context, metrics, _) {
+                            return _StatusBar(
+                              words: metrics.words,
+                              characters: metrics.characters,
+                              themeIndex: widget.themeIndex,
+                              themeOptions: widget.themeOptions,
+                              onThemeSelected: widget.onThemeSelected,
+                              onThemeMenuOpen: _onThemeMenuOpen,
+                              onThemeMenuClosed: _onThemeMenuClosed,
+                              weather: _weatherController.weather,
+                              weatherLoading: _weatherController.loading,
+                              weatherLocations: _weatherController.locations,
+                              selectedWeatherId: _weatherController.selectedId,
+                              onWeatherSelected: _setWeatherLocation,
+                              onWeatherRefresh: _refreshWeather,
+                              onWeatherAdd: _promptAddWeatherLocation,
+                              onWeatherMenuOpen: _onWeatherMenuOpen,
+                              onWeatherMenuClosed: _onWeatherMenuClosed,
+                              writingFolder: _writingFolder,
+                              onChangeFolder: _setWritingFolder,
+                              fileType: _fileType,
+                            );
+                          },
                         ),
                       ),
                     ),
