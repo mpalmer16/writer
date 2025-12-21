@@ -87,6 +87,9 @@ class _EditorScreenState extends State<EditorScreen> {
   String? _filePath;
   bool _dirty = false;
   bool _suppressDirty = false;
+  String _lastSavedContent = '';
+  bool _startupPromptShown = false;
+  bool _startupBlocking = true;
   String _writingFolder = '';
   List<String> _recentFiles = [];
   bool _loadingTree = false;
@@ -122,7 +125,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _resetMetadata();
     _loadConfig();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _editorFocus.requestFocus();
+      if (mounted && !_startupBlocking) _editorFocus.requestFocus();
     });
   }
 
@@ -140,8 +143,10 @@ class _EditorScreenState extends State<EditorScreen> {
 
   void _onTextChanged() {
     if (_suppressDirty) return;
-    if (!_dirty) {
-      setState(() => _dirty = true);
+    final text = _controller.text;
+    final hasUnsaved = _hasUnsavedChanges(text: text);
+    if (_dirty != hasUnsaved) {
+      setState(() => _dirty = hasUnsaved);
     }
     _metricsDebounce?.cancel();
     _metricsDebounce = Timer(const Duration(milliseconds: 120), _recomputeMetrics);
@@ -176,6 +181,7 @@ class _EditorScreenState extends State<EditorScreen> {
       _writingFolder = _configStore.defaultWritingFolder();
     }
 
+    _maybeShowStartupChooser();
     await _loadRootNodes();
     await _refreshWeather(initial: true);
   }
@@ -203,6 +209,11 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Future<void> _newDocument() async {
     if (!await _confirmLoseUnsavedChangesIfNeeded()) return;
+    await _showStartupChooser(skipConfirm: true);
+  }
+
+  Future<void> _newDocumentWithType(String type, {bool skipConfirm = false}) async {
+    if (!skipConfirm && !await _confirmLoseUnsavedChangesIfNeeded()) return;
     setState(() {
       _filePath = null;
       _dirty = false;
@@ -210,13 +221,14 @@ class _EditorScreenState extends State<EditorScreen> {
     _suppressDirty = true;
     _controller.text = '';
     _suppressDirty = false;
-    _resetMetadata();
+    _lastSavedContent = '';
+    _resetMetadataWithType(type);
     _recomputeMetrics();
     _editorFocus.requestFocus();
   }
 
-  Future<void> _openDocumentAtPath(String path) async {
-    if (!await _confirmLoseUnsavedChangesIfNeeded()) return;
+  Future<void> _openDocumentAtPath(String path, {bool skipConfirm = false}) async {
+    if (!skipConfirm && !await _confirmLoseUnsavedChangesIfNeeded()) return;
     try {
       final result = await _fileService.openDocument(
         path,
@@ -230,6 +242,7 @@ class _EditorScreenState extends State<EditorScreen> {
       _suppressDirty = true;
       _controller.text = result.document.body;
       _suppressDirty = false;
+      _lastSavedContent = result.document.body;
       _applyParsedMetadata(result.document);
       _recomputeMetrics();
       _editorFocus.requestFocus();
@@ -356,6 +369,7 @@ class _EditorScreenState extends State<EditorScreen> {
         _filePath = normalizedPath;
         _dirty = false;
       });
+      _lastSavedContent = body;
       _addRecent(normalizedPath);
       await _loadRootNodes();
       _showToast('Saved “$_displayName”.');
@@ -365,7 +379,7 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Future<void> _quitApp() async {
-    if (_dirty) {
+    if (_hasUnsavedChanges()) {
       final choice = await confirmQuit(context: context, displayName: _displayName);
       if (choice == null || choice == QuitChoice.cancel) return;
       if (choice == QuitChoice.save) {
@@ -378,8 +392,16 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Future<bool> _confirmLoseUnsavedChangesIfNeeded() async {
-    if (!_dirty) return true;
+    if (!_hasUnsavedChanges()) return true;
     return confirmDiscardChanges(context: context, displayName: _displayName);
+  }
+
+  bool _hasUnsavedChanges({String? text}) {
+    final current = text ?? _controller.text;
+    if (_filePath == null || _filePath!.trim().isEmpty) {
+      return current.trim().isNotEmpty;
+    }
+    return current != _lastSavedContent;
   }
 
   String _defaultOpenPath(String fileName) {
@@ -388,15 +410,125 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   void _resetMetadata() {
+    _resetMetadataWithType('list');
+  }
+
+  void _resetMetadataWithType(String type) {
     final date = _currentDateString();
+    final normalized = type.trim().toLowerCase();
     setState(() {
-      _meta[_metaTypeKey] =
-          _meta[_metaTypeKey]?.isNotEmpty == true ? _meta[_metaTypeKey]! : 'list';
+      _meta[_metaTypeKey] = normalized.isEmpty ? 'list' : normalized;
       _meta[_metaTitleKey] = '';
-      _meta[_metaDateKey] = date;
+      _meta[_metaDateKey] = normalized == 'list' ? date : '';
       _tags = [];
-      _titleAuto = true;
+      _titleAuto = normalized == 'list';
     });
+  }
+
+  void _maybeShowStartupChooser() {
+    if (!mounted || _startupPromptShown) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _startupPromptShown) return;
+      setState(() {
+        _startupPromptShown = true;
+        _startupBlocking = true;
+      });
+      _showStartupChooser();
+    });
+  }
+
+  Future<void> _showStartupChooser({bool skipConfirm = false}) async {
+    if (!skipConfirm) {
+      final proceed = await _confirmLoseUnsavedChangesIfNeeded();
+      if (!proceed) {
+        if (mounted) {
+          setState(() => _startupBlocking = false);
+          _editorFocus.requestFocus();
+        }
+        return;
+      }
+    }
+    if (!mounted) return;
+    final colors = _colors;
+    final recent = _recentFiles.take(5).toList();
+    await showDialog<void>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          backgroundColor: colors.surface2,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: const Text('Start'),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Create',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.tonal(
+                        onPressed: () async {
+                          Navigator.of(context).pop();
+                          await _newDocumentWithType('list', skipConfirm: true);
+                        },
+                        child: const Text('New list'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton.tonal(
+                        onPressed: () async {
+                          Navigator.of(context).pop();
+                          await _newDocumentWithType('text', skipConfirm: true);
+                        },
+                        child: const Text('New text'),
+                      ),
+                    ),
+                  ],
+                ),
+                if (recent.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    'Recent',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  for (final path in recent)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(path.split(Platform.pathSeparator).last),
+                      subtitle: Text(
+                        path,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () async {
+                        Navigator.of(context).pop();
+                        await _openDocumentAtPath(path, skipConfirm: true);
+                      },
+                    ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        );
+      },
+    );
+    if (!mounted) return;
+    setState(() => _startupBlocking = false);
+    _editorFocus.requestFocus();
   }
 
   void _ensureMetadataDefaults(String body) {
@@ -960,6 +1092,9 @@ class _EditorScreenState extends State<EditorScreen> {
                   padding: EdgeInsets.fromLTRB(_browserOpen ? _drawerWidth + 16 : 16, 16, 16, 16),
                   child: LayoutBuilder(
                     builder: (context, constraints) {
+                      if (_startupBlocking) {
+                        return const SizedBox.shrink();
+                      }
                       final available = constraints.maxWidth;
                       final maxWidth = isList
                           ? (_listMaxWidth <= 0
