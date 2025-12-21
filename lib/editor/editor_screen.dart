@@ -26,11 +26,13 @@ class EditorScreen extends StatefulWidget {
     required this.themeIndex,
     required this.onThemeSelected,
     required this.themeOptions,
+    required this.themeNames,
   });
 
   final int themeIndex;
   final ValueChanged<int> onThemeSelected;
   final List<ZenThemeColors> themeOptions;
+  final List<String> themeNames;
 
   @override
   State<EditorScreen> createState() => _EditorScreenState();
@@ -451,6 +453,15 @@ class _EditorScreenState extends State<EditorScreen> {
     if (!mounted) return;
     final colors = _colors;
     final recent = _recentFiles.take(5).toList();
+    final recentEntries = <_RecentEntry>[];
+    for (final path in recent) {
+      final title = await extractListTitle(path);
+      final displayName = title?.trim().isNotEmpty == true
+          ? title!.trim()
+          : path.split(Platform.pathSeparator).last;
+      recentEntries.add(_RecentEntry(path: path, displayName: displayName));
+    }
+    if (!mounted) return;
     await showDialog<void>(
       context: context,
       builder: (context) {
@@ -492,25 +503,33 @@ class _EditorScreenState extends State<EditorScreen> {
                     ),
                   ],
                 ),
-                if (recent.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: () async {
+                    Navigator.of(context).pop();
+                    await _openDocument();
+                  },
+                  child: const Text('Open…'),
+                ),
+                if (recentEntries.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   Text(
                     'Recent',
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 8),
-                  for (final path in recent)
+                  for (final entry in recentEntries)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: Text(path.split(Platform.pathSeparator).last),
+                      title: Text(entry.displayName),
                       subtitle: Text(
-                        path,
+                        entry.path,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                       onTap: () async {
                         Navigator.of(context).pop();
-                        await _openDocumentAtPath(path, skipConfirm: true);
+                        await _openDocumentAtPath(entry.path, skipConfirm: true);
                       },
                     ),
                 ],
@@ -1102,63 +1121,35 @@ class _EditorScreenState extends State<EditorScreen> {
                               : _listMaxWidth.clamp(540, available))
                               .toDouble()
                           : available.toDouble();
+                      final topInset = constraints.maxHeight * 0.09;
+                      final contentTop = topInset < 60 ? 60.0 : topInset;
                       return Align(
                         alignment: Alignment.topCenter,
                         child: ConstrainedBox(
                           constraints: BoxConstraints(maxWidth: maxWidth),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: _editorFocus.hasFocus
-                                    ? colors.border.withValues(alpha: 0.45)
-                                    : colors.borderSoft,
-                              ),
-                              color: colors.surface.withValues(alpha: 0.34),
-                            ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(18),
-                              child: Stack(
-                                children: [
-                                  const Positioned.fill(
-                                    child: IgnorePointer(
-                                      child: RepaintBoundary(
-                                        child: _EditorAccentWash(),
-                                      ),
-                                    ),
-                                  ),
-                                  RepaintBoundary(
-                                    child: Padding(
-                                      padding: const EdgeInsets.fromLTRB(28, 26, 28, 22),
-                                      child: TextField(
-                                        controller: _controller,
-                                        focusNode: _editorFocus,
-                                        maxLines: null,
-                                        expands: true,
-                                        keyboardType: TextInputType.multiline,
-                                        textAlignVertical: TextAlignVertical.top,
-                                        strutStyle: StrutStyle(
-                                          fontSize: _fontSize,
-                                          height: _lineHeight,
-                                          forceStrutHeight: true,
-                                        ),
-                                        autocorrect: false,
-                                        enableSuggestions: false,
-                                        decoration: InputDecoration(
-                                          border: InputBorder.none,
-                                          hintText: 'write…',
-                                          hintStyle: TextStyle(
-                                            color: colors.textFaint.withValues(alpha: 0.72),
-                                            height: 1.62,
-                                          ),
-                                        ),
-                                        style: editorStyle,
-                                        cursorWidth: 1.6,
-                                        cursorHeight: cursorHeight,
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                          child: RepaintBoundary(
+                            child: Padding(
+                              padding: EdgeInsets.fromLTRB(72, contentTop, 72, 22),
+                              child: TextField(
+                                controller: _controller,
+                                focusNode: _editorFocus,
+                                maxLines: null,
+                                expands: true,
+                                keyboardType: TextInputType.multiline,
+                                textAlignVertical: TextAlignVertical.top,
+                                strutStyle: StrutStyle(
+                                  fontSize: _fontSize,
+                                  height: _lineHeight,
+                                  forceStrutHeight: true,
+                                ),
+                                autocorrect: false,
+                                enableSuggestions: false,
+                                decoration: const InputDecoration(
+                                  border: InputBorder.none,
+                                ),
+                                style: editorStyle,
+                                cursorWidth: 1.6,
+                                cursorHeight: cursorHeight,
                               ),
                             ),
                           ),
@@ -1285,6 +1276,7 @@ class _EditorScreenState extends State<EditorScreen> {
                               characters: metrics.characters,
                               themeIndex: widget.themeIndex,
                               themeOptions: widget.themeOptions,
+                              themeNames: widget.themeNames,
                               onThemeSelected: widget.onThemeSelected,
                               onThemeMenuOpen: _onThemeMenuOpen,
                               onThemeMenuClosed: _onThemeMenuClosed,
@@ -1359,4 +1351,11 @@ class _ToggleItalicIntent extends Intent {
 
 class _InsertTabIntent extends Intent {
   const _InsertTabIntent();
+}
+
+class _RecentEntry {
+  const _RecentEntry({required this.path, required this.displayName});
+
+  final String path;
+  final String displayName;
 }

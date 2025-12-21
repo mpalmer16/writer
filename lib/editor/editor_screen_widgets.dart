@@ -56,28 +56,6 @@ class _ZenBackdrop extends StatelessWidget {
   }
 }
 
-class _EditorAccentWash extends StatelessWidget {
-  const _EditorAccentWash();
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            colors.accent.withValues(alpha: 0.045),
-            colors.accent2.withValues(alpha: 0.03),
-            Colors.transparent,
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _HoverReveal extends StatelessWidget {
   const _HoverReveal({
     required this.visible,
@@ -437,6 +415,7 @@ class _ThemeMenuButton extends StatelessWidget {
   const _ThemeMenuButton({
     required this.currentIndex,
     required this.options,
+    required this.names,
     required this.onSelected,
     required this.onMenuOpen,
     required this.onMenuClosed,
@@ -444,6 +423,7 @@ class _ThemeMenuButton extends StatelessWidget {
 
   final int currentIndex;
   final List<ZenThemeColors> options;
+  final List<String> names;
   final ValueChanged<int> onSelected;
   final VoidCallback onMenuOpen;
   final VoidCallback onMenuClosed;
@@ -469,18 +449,27 @@ class _ThemeMenuButton extends StatelessWidget {
               context: context,
               position: position,
               color: colors.surface2.withValues(alpha: 0.96),
-              constraints: const BoxConstraints(minWidth: 34, maxWidth: 40),
+              constraints: const BoxConstraints(minWidth: 140, maxWidth: 180),
               items: [
                 for (var i = 0; i < options.length; i++)
                   PopupMenuItem<int>(
                     value: i,
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                     height: 28,
-                    child: Center(
-                      child: _ThemeSwatchCircle(
-                        colors: options[i],
-                        selected: i == currentIndex,
-                      ),
+                    child: Row(
+                      children: [
+                        _ThemeSwatchCircle(
+                          colors: options[i],
+                          selected: i == currentIndex,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            i < names.length ? names[i] : 'Theme ${i + 1}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
               ],
@@ -1272,6 +1261,7 @@ class _StatusBar extends StatelessWidget {
     required this.characters,
     required this.themeIndex,
     required this.themeOptions,
+    required this.themeNames,
     required this.onThemeSelected,
     required this.onThemeMenuOpen,
     required this.onThemeMenuClosed,
@@ -1293,6 +1283,7 @@ class _StatusBar extends StatelessWidget {
   final int characters;
   final int themeIndex;
   final List<ZenThemeColors> themeOptions;
+  final List<String> themeNames;
   final ValueChanged<int> onThemeSelected;
   final VoidCallback onThemeMenuOpen;
   final VoidCallback onThemeMenuClosed;
@@ -1345,6 +1336,7 @@ class _StatusBar extends StatelessWidget {
         _ThemeMenuButton(
           currentIndex: themeIndex,
           options: themeOptions,
+          names: themeNames,
           onSelected: onThemeSelected,
           onMenuOpen: onThemeMenuOpen,
           onMenuClosed: onThemeMenuClosed,

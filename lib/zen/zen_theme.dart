@@ -119,19 +119,19 @@ const List<ZenThemeColors> zenThemes = [
     cursor: Color(0xFF9EC0FF),
   ),
   ZenThemeColors(
-    background: Color(0xFF050A0D),
-    canvas: Color(0xFF091116),
-    surface: Color(0xFF0D1820),
-    surface2: Color(0xFF111F28),
+    background: Color(0xFF0A0B0D),
+    canvas: Color(0xFF101114),
+    surface: Color(0xFF14161A),
+    surface2: Color(0xFF191C21),
     border: Color(0x33FFFFFF),
     borderSoft: Color(0x1AFFFFFF),
-    text: Color(0xFFE6F1F4),
-    textMuted: Color(0xFFB0C0C6),
-    textFaint: Color(0xFF7A8B95),
-    accent: Color(0xFF2DB4B2), // teal
-    accent2: Color(0xFF59E38A), // mint
-    selection: Color(0x662DB4B2),
-    cursor: Color(0xFF8BE3DF),
+    text: Color(0xFFE7E9EE),
+    textMuted: Color(0xFFB7BBC4),
+    textFaint: Color(0xFF7D828E),
+    accent: Color(0xFF8B93A1), // slate
+    accent2: Color(0xFF74D6A3), // soft green
+    selection: Color(0x668B93A1),
+    cursor: Color(0xFFB6BCC8),
   ),
   ZenThemeColors(
     background: Color(0xFF0B0807),
@@ -148,36 +148,12 @@ const List<ZenThemeColors> zenThemes = [
     selection: Color(0x66FF8A3D),
     cursor: Color(0xFFFFB589),
   ),
-  ZenThemeColors(
-    background: Color(0xFF06080E),
-    canvas: Color(0xFF0B0F18),
-    surface: Color(0xFF0F1420),
-    surface2: Color(0xFF141B2A),
-    border: Color(0x33FFFFFF),
-    borderSoft: Color(0x1AFFFFFF),
-    text: Color(0xFFE7EDF7),
-    textMuted: Color(0xFFB1BCCD),
-    textFaint: Color(0xFF79869C),
-    accent: Color(0xFF5AC7FF), // ice blue
-    accent2: Color(0xFF63E6C8), // aqua
-    selection: Color(0x665AC7FF),
-    cursor: Color(0xFFB1E5FF),
-  ),
-  ZenThemeColors(
-    background: Color(0xFF050807),
-    canvas: Color(0xFF0A110F),
-    surface: Color(0xFF0D1613),
-    surface2: Color(0xFF111C18),
-    border: Color(0x33FFFFFF),
-    borderSoft: Color(0x1AFFFFFF),
-    text: Color(0xFFE5F0EA),
-    textMuted: Color(0xFFAEC5B9),
-    textFaint: Color(0xFF7B9186),
-    accent: Color(0xFF36C27A), // forest
-    accent2: Color(0xFF66D0FF), // sky contrast
-    selection: Color(0x6636C27A),
-    cursor: Color(0xFF8EE0B6),
-  ),
+];
+
+const List<String> zenThemeNames = [
+  'Deep Blue',
+  'Slate',
+  'Ember',
 ];
 
 ThemeData buildZenTheme(ZenThemeColors colors) {

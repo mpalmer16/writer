@@ -29,6 +29,7 @@ class _WriterAppState extends State<WriterApp> {
         themeIndex: _themeIndex,
         onThemeSelected: _setTheme,
         themeOptions: zenThemes,
+        themeNames: zenThemeNames,
       ),
     );
   }
