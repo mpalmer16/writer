@@ -60,6 +60,8 @@ class _EditorScreenState extends State<EditorScreen> {
   Timer? _bottomChromeHideTimer;
   bool _topChromeVisible = false;
   bool _bottomChromeVisible = false;
+  bool _topChromePinned = false;
+  bool _bottomChromePinned = false;
   bool _themeMenuOpen = false;
   bool _lineHeightMenuOpen = false;
   bool _fontSizeMenuOpen = false;
@@ -85,6 +87,7 @@ class _EditorScreenState extends State<EditorScreen> {
   final _fileService = const EditorFileService();
   late final WeatherController _weatherController;
   bool _weatherMenuOpen = false;
+  bool _ambientShiftEnabled = true;
 
   String? _filePath;
   bool _dirty = false;
@@ -94,6 +97,7 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _startupBlocking = true;
   String _writingFolder = '';
   List<String> _recentFiles = [];
+  final Map<String, String> _recentTitleCache = {};
   bool _loadingTree = false;
   List<FileNode> _rootNodes = [];
   final Map<String, List<FileNode>> _childrenCache = {};
@@ -174,6 +178,7 @@ class _EditorScreenState extends State<EditorScreen> {
         _recentFiles = config.recentFiles;
       });
     }
+    await _refreshRecentTitles(limit: 5);
     _weatherController.updateFromConfig(
       locations: config.weatherLocations,
       selectedId: config.weatherSelectedId,
@@ -305,6 +310,7 @@ class _EditorScreenState extends State<EditorScreen> {
         _recomputeMetrics();
       }
       _recentFiles = removeRecentFile(_recentFiles, path);
+      _recentTitleCache.remove(path);
       await _saveConfig();
       await _loadRootNodes();
       _showToast('Deleted “$name”.');
@@ -452,15 +458,8 @@ class _EditorScreenState extends State<EditorScreen> {
     }
     if (!mounted) return;
     final colors = _colors;
-    final recent = _recentFiles.take(5).toList();
-    final recentEntries = <_RecentEntry>[];
-    for (final path in recent) {
-      final title = await extractListTitle(path);
-      final displayName = title?.trim().isNotEmpty == true
-          ? title!.trim()
-          : path.split(Platform.pathSeparator).last;
-      recentEntries.add(_RecentEntry(path: path, displayName: displayName));
-    }
+    await _refreshRecentTitles(limit: 5);
+    final recentEntries = _recentEntries.take(5).toList();
     if (!mounted) return;
     await showDialog<void>(
       context: context,
@@ -738,7 +737,40 @@ class _EditorScreenState extends State<EditorScreen> {
     setState(() {
       _recentFiles = addRecentFile(_recentFiles, path);
     });
+    _refreshRecentTitles();
     _saveConfig();
+  }
+
+  Future<void> _refreshRecentTitles({int? limit}) async {
+    final targets = limit == null ? _recentFiles : _recentFiles.take(limit);
+    var changed = false;
+    for (final path in targets) {
+      if (_recentTitleCache.containsKey(path)) continue;
+      final title = await extractListTitle(path);
+      if (title != null && title.trim().isNotEmpty) {
+        _recentTitleCache[path] = title.trim();
+        changed = true;
+      }
+    }
+    final recentSet = _recentFiles.toSet();
+    final stale = _recentTitleCache.keys.where((path) => !recentSet.contains(path)).toList();
+    for (final path in stale) {
+      _recentTitleCache.remove(path);
+      changed = true;
+    }
+    if (changed && mounted) {
+      setState(() {});
+    }
+  }
+
+  List<_RecentEntry> get _recentEntries {
+    return _recentFiles.map((path) {
+      final title = _recentTitleCache[path];
+      final displayName = (title != null && title.trim().isNotEmpty)
+          ? title.trim()
+          : path.split(Platform.pathSeparator).last;
+      return _RecentEntry(path: path, displayName: displayName);
+    }).toList();
   }
 
   Future<void> _loadRootNodes() async {
@@ -830,6 +862,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
   void _toggleBold() => _applyOrToggleMarker('**', isTypingOn: _typingBold, setTyping: (v) => _typingBold = v);
   void _toggleItalic() => _applyOrToggleMarker('*', isTypingOn: _typingItalic, setTyping: (v) => _typingItalic = v);
+  void _toggleAmbientShift() => setState(() => _ambientShiftEnabled = !_ambientShiftEnabled);
 
   void _applyOrToggleMarker(
     String marker, {
@@ -912,7 +945,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
   void _showTopChrome() {
     _topChromeHideTimer?.cancel();
-    if (_topChromeVisible) return;
+    if (_topChromeVisible || _topChromePinned) return;
     setState(() => _topChromeVisible = true);
   }
 
@@ -1007,6 +1040,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
   void _scheduleHideTopChrome() {
     _topChromeHideTimer?.cancel();
+    if (_topChromePinned) return;
     if (_lineHeightMenuOpen || _fontSizeMenuOpen) return;
     _topChromeHideTimer = Timer(const Duration(milliseconds: 850), () {
       if (!mounted) return;
@@ -1016,17 +1050,42 @@ class _EditorScreenState extends State<EditorScreen> {
 
   void _showBottomChrome() {
     _bottomChromeHideTimer?.cancel();
-    if (_bottomChromeVisible) return;
+    if (_bottomChromeVisible || _bottomChromePinned) return;
     setState(() => _bottomChromeVisible = true);
   }
 
   void _scheduleHideBottomChrome() {
     _bottomChromeHideTimer?.cancel();
+    if (_bottomChromePinned) return;
     if (_themeMenuOpen || _weatherMenuOpen) return;
     _bottomChromeHideTimer = Timer(const Duration(milliseconds: 850), () {
       if (!mounted) return;
       setState(() => _bottomChromeVisible = false);
     });
+  }
+
+  void _toggleTopPinned() {
+    setState(() {
+      _topChromePinned = !_topChromePinned;
+      if (_topChromePinned) {
+        _topChromeVisible = true;
+      }
+    });
+    if (_topChromePinned) {
+      _topChromeHideTimer?.cancel();
+    }
+  }
+
+  void _toggleBottomPinned() {
+    setState(() {
+      _bottomChromePinned = !_bottomChromePinned;
+      if (_bottomChromePinned) {
+        _bottomChromeVisible = true;
+      }
+    });
+    if (_bottomChromePinned) {
+      _bottomChromeHideTimer?.cancel();
+    }
   }
 
   @override
@@ -1087,7 +1146,7 @@ class _EditorScreenState extends State<EditorScreen> {
             body: Stack(
               fit: StackFit.expand,
               children: [
-                const RepaintBoundary(child: _ZenBackdrop()),
+                RepaintBoundary(child: _ZenBackdrop(enabled: _ambientShiftEnabled)),
                 const RepaintBoundary(child: NoiseOverlay(opacity: 0.07, density: 1.0)),
                 const RepaintBoundary(child: _VignetteOverlay()),
                 _BrowseDrawer(
@@ -1121,15 +1180,18 @@ class _EditorScreenState extends State<EditorScreen> {
                               : _listMaxWidth.clamp(540, available))
                               .toDouble()
                           : available.toDouble();
+                      const chromeInset = 56.0;
                       final topInset = constraints.maxHeight * 0.09;
-                      final contentTop = topInset < 60 ? 60.0 : topInset;
+                      final contentTop = (topInset < 60 ? 60.0 : topInset) +
+                          (_topChromePinned ? chromeInset : 0);
+                      final bottomInset = 22.0 + (_bottomChromePinned ? chromeInset : 0.0);
                       return Align(
                         alignment: Alignment.topCenter,
                         child: ConstrainedBox(
                           constraints: BoxConstraints(maxWidth: maxWidth),
                           child: RepaintBoundary(
                             child: Padding(
-                              padding: EdgeInsets.fromLTRB(72, contentTop, 72, 22),
+                              padding: EdgeInsets.fromLTRB(72, contentTop, 72, bottomInset),
                               child: TextField(
                                 controller: _controller,
                                 focusNode: _editorFocus,
@@ -1182,7 +1244,7 @@ class _EditorScreenState extends State<EditorScreen> {
                     child: Stack(
                       children: [
                         _HoverReveal(
-                          visible: _topChromeVisible,
+                          visible: _topChromeVisible || _topChromePinned,
                           alignment: Alignment.topLeft,
                           child: Padding(
                             padding: const EdgeInsets.only(left: 12),
@@ -1217,7 +1279,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           ),
                         ),
                         _HoverReveal(
-                          visible: _topChromeVisible,
+                          visible: _topChromeVisible || _topChromePinned,
                           alignment: Alignment.topRight,
                           child: Padding(
                             padding: const EdgeInsets.only(right: 12),
@@ -1229,10 +1291,12 @@ class _EditorScreenState extends State<EditorScreen> {
                               onMaximize: _maximizeWindow,
                               onRestore: _restoreWindow,
                               onToggleBrowser: () => setState(() => _browserOpen = !_browserOpen),
-                              recentFiles: _recentFiles,
+                              recentEntries: _recentEntries,
                               onOpenRecent: _openDocumentAtPath,
                               onEditMetadata: _editMetadata,
                               onQuit: _quitApp,
+                              pinned: _topChromePinned,
+                              onTogglePinned: _toggleTopPinned,
                             ),
                           ),
                         ),
@@ -1262,7 +1326,7 @@ class _EditorScreenState extends State<EditorScreen> {
                     onEnter: (_) => _showBottomChrome(),
                     onExit: (_) => _scheduleHideBottomChrome(),
                     child: _HoverReveal(
-                      visible: _bottomChromeVisible,
+                      visible: _bottomChromeVisible || _bottomChromePinned,
                       alignment: Alignment.bottomCenter,
                       fromOffset: const Offset(0, 0.12),
                       child: _BottomPill(
@@ -1274,6 +1338,10 @@ class _EditorScreenState extends State<EditorScreen> {
                               characters: metrics.characters,
                               dirty: _dirty,
                               fileName: _displayName,
+                              ambientEnabled: _ambientShiftEnabled,
+                              onToggleAmbient: _toggleAmbientShift,
+                              pinned: _bottomChromePinned,
+                              onTogglePinned: _toggleBottomPinned,
                               themeIndex: widget.themeIndex,
                               themeOptions: widget.themeOptions,
                               themeNames: widget.themeNames,

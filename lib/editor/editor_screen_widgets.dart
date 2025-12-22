@@ -23,35 +23,109 @@ class _VignetteOverlay extends StatelessWidget {
 }
 
 class _ZenBackdrop extends StatelessWidget {
-  const _ZenBackdrop();
+  const _ZenBackdrop({this.enabled});
+
+  final bool? enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    return _ZenBackdropAnimated(enabled: enabled ?? true);
+  }
+}
+
+class _ZenBackdropAnimated extends StatefulWidget {
+  const _ZenBackdropAnimated({this.enabled});
+
+  final bool? enabled;
+
+  @override
+  State<_ZenBackdropAnimated> createState() => _ZenBackdropAnimatedState();
+}
+
+class _ZenBackdropAnimatedState extends State<_ZenBackdropAnimated>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _drift;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 28),
+    );
+    _drift = CurvedAnimation(parent: _controller, curve: Curves.easeInOutSine);
+    final enabled = widget.enabled ?? true;
+    if (enabled) {
+      _controller.repeat(reverse: true);
+    } else {
+      _controller.value = 0.5;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _ZenBackdropAnimated oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final enabled = widget.enabled ?? true;
+    final wasEnabled = oldWidget.enabled ?? true;
+    if (wasEnabled == enabled) return;
+    if (enabled) {
+      _controller.repeat(reverse: true);
+    } else {
+      _controller.stop();
+      _controller.value = 0.5;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.background,
-        gradient: RadialGradient(
-          center: const Alignment(0.0, -0.35),
-          radius: 1.25,
-          colors: [
-            const Color(0xFF0C1220),
-            colors.background,
-          ],
-        ),
-      ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Colors.transparent,
-              Colors.black.withValues(alpha: 0.35),
-            ],
+    return AnimatedBuilder(
+      animation: _drift,
+      builder: (context, _) {
+        final t = _drift.value;
+        final center = Alignment(
+          lerpDouble(-0.08, 0.08, t)!,
+          lerpDouble(-0.42, -0.28, t)!,
+        );
+        final glow = Color.lerp(
+          colors.background,
+          colors.accent.withValues(alpha: 0.12),
+          0.4,
+        )!;
+
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.background,
+            gradient: RadialGradient(
+              center: center,
+              radius: 1.28,
+              colors: [
+                glow,
+                colors.background,
+              ],
+            ),
           ),
-        ),
-      ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment(0.0, lerpDouble(-0.2, 0.1, t)!),
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.transparent,
+                  Colors.black.withValues(alpha: 0.35),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -97,10 +171,12 @@ class _TopMenuPill extends StatelessWidget {
     required this.onMaximize,
     required this.onRestore,
     required this.onToggleBrowser,
-    required this.recentFiles,
+    required this.recentEntries,
     required this.onOpenRecent,
     required this.onEditMetadata,
     required this.onQuit,
+    required this.pinned,
+    required this.onTogglePinned,
   });
 
   final VoidCallback onNew;
@@ -110,10 +186,12 @@ class _TopMenuPill extends StatelessWidget {
   final VoidCallback onMaximize;
   final VoidCallback onRestore;
   final VoidCallback onToggleBrowser;
-  final List<String> recentFiles;
+  final List<_RecentEntry> recentEntries;
   final ValueChanged<String> onOpenRecent;
   final VoidCallback onEditMetadata;
   final VoidCallback onQuit;
+  final bool pinned;
+  final VoidCallback onTogglePinned;
 
   @override
   Widget build(BuildContext context) {
@@ -122,7 +200,11 @@ class _TopMenuPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           _MenuIconButton(icon: Icons.note_add_rounded, tooltip: 'New (⌘N)', onPressed: onNew),
-          _MenuIconButton(icon: Icons.folder_open_rounded, tooltip: 'Open (⌘O)', onPressed: onOpen),
+          _OpenMenuButton(
+            recentEntries: recentEntries,
+            onOpen: onOpen,
+            onOpenRecent: onOpenRecent,
+          ),
           _MenuIconButton(icon: Icons.save_rounded, tooltip: 'Save (⌘S)', onPressed: onSave),
           _MenuIconButton(
             icon: Icons.save_as_rounded,
@@ -134,11 +216,15 @@ class _TopMenuPill extends StatelessWidget {
             tooltip: 'Metadata',
             onPressed: onEditMetadata,
           ),
-          _RecentMenuButton(recentFiles: recentFiles, onOpen: onOpenRecent),
           _MenuIconButton(
             icon: Icons.view_sidebar_rounded,
             tooltip: 'Browse',
             onPressed: onToggleBrowser,
+          ),
+          _MenuIconButton(
+            icon: pinned ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+            tooltip: pinned ? 'Auto-hide menu' : 'Keep menu open',
+            onPressed: onTogglePinned,
           ),
           _MenuIconButton(
             icon: Icons.add_rounded,
@@ -238,49 +324,82 @@ class _MenuIconButton extends StatelessWidget {
   }
 }
 
-class _RecentMenuButton extends StatelessWidget {
-  const _RecentMenuButton({
-    required this.recentFiles,
+enum _OpenMenuAction { openDialog }
+
+class _OpenMenuButton extends StatelessWidget {
+  const _OpenMenuButton({
+    required this.recentEntries,
     required this.onOpen,
+    required this.onOpenRecent,
   });
 
-  final List<String> recentFiles;
-  final ValueChanged<String> onOpen;
+  final List<_RecentEntry> recentEntries;
+  final VoidCallback onOpen;
+  final ValueChanged<String> onOpenRecent;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
-    if (recentFiles.isEmpty) {
-      return _MenuIconButton(
-        icon: Icons.history_rounded,
-        tooltip: 'Recent files',
-        onPressed: () {},
-      );
-    }
-    return PopupMenuButton<String>(
-      tooltip: 'Recent files',
+    return PopupMenuButton<Object>(
+      tooltip: 'Open (⌘O)',
       offset: const Offset(0, 36),
       color: colors.surface2.withValues(alpha: 0.96),
-      onSelected: onOpen,
+      onSelected: (value) {
+        if (value == _OpenMenuAction.openDialog) {
+          onOpen();
+          return;
+        }
+        if (value is String) {
+          onOpenRecent(value);
+        }
+      },
       itemBuilder: (context) {
         return [
-          for (final path in recentFiles)
-            PopupMenuItem<String>(
-              value: path,
-              child: Text(path.split(Platform.pathSeparator).last),
+          const PopupMenuItem<Object>(
+            value: _OpenMenuAction.openDialog,
+            child: Text('Open…'),
+          ),
+          if (recentEntries.isNotEmpty) ...[
+            const PopupMenuDivider(),
+            const PopupMenuItem<Object>(
+              enabled: false,
+              child: Text('Recent'),
             ),
+            for (final entry in recentEntries)
+              PopupMenuItem<Object>(
+                value: entry.path,
+                child: Text(entry.displayName),
+              ),
+          ],
         ];
       },
-      child: const _MenuIconButton(
-        icon: Icons.history_rounded,
-        tooltip: 'Recent files',
-        onPressed: _noop,
-      ),
+      child: const _MenuIconShell(icon: Icons.folder_open_rounded),
     );
   }
 }
 
 void _noop() {}
+
+class _MenuIconShell extends StatelessWidget {
+  const _MenuIconShell({required this.icon});
+
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surface2.withValues(alpha: 0.22),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Icon(icon, size: 18, color: colors.textMuted.withValues(alpha: 0.92)),
+      ),
+    );
+  }
+}
 
 class _FormatMenuPill extends StatelessWidget {
   const _FormatMenuPill({
@@ -1191,6 +1310,35 @@ class _ThemeSwatchCircle extends StatelessWidget {
   }
 }
 
+class _StatusIconButton extends StatelessWidget {
+  const _StatusIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
+    return IconButton(
+      onPressed: onPressed,
+      tooltip: tooltip,
+      icon: Icon(icon, size: 16),
+      color: colors.textMuted.withValues(alpha: 0.92),
+      splashRadius: 16,
+      style: IconButton.styleFrom(
+        backgroundColor: colors.surface2.withValues(alpha: 0.18),
+        hoverColor: colors.surface2.withValues(alpha: 0.45),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    );
+  }
+}
+
 class _ToggleMenuIconButton extends StatelessWidget {
   const _ToggleMenuIconButton({
     required this.toggled,
@@ -1230,6 +1378,10 @@ class _StatusBar extends StatelessWidget {
     required this.characters,
     required this.dirty,
     required this.fileName,
+    required this.ambientEnabled,
+    required this.onToggleAmbient,
+    required this.pinned,
+    required this.onTogglePinned,
     required this.themeIndex,
     required this.themeOptions,
     required this.themeNames,
@@ -1254,6 +1406,10 @@ class _StatusBar extends StatelessWidget {
   final int characters;
   final bool dirty;
   final String fileName;
+  final bool ambientEnabled;
+  final VoidCallback onToggleAmbient;
+  final bool pinned;
+  final VoidCallback onTogglePinned;
   final int themeIndex;
   final List<ZenThemeColors> themeOptions;
   final List<String> themeNames;
@@ -1331,6 +1487,18 @@ class _StatusBar extends StatelessWidget {
           onPressed: onChangeFolder,
         ),
         const SizedBox(width: 8),
+        _StatusIconButton(
+          icon: pinned ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_up_rounded,
+          tooltip: pinned ? 'Auto-hide menu' : 'Keep menu open',
+          onPressed: onTogglePinned,
+        ),
+        const SizedBox(width: 6),
+        _StatusIconButton(
+          icon: ambientEnabled ? Icons.blur_on_rounded : Icons.blur_off_rounded,
+          tooltip: ambientEnabled ? 'Ambient drift on' : 'Ambient drift off',
+          onPressed: onToggleAmbient,
+        ),
+        const SizedBox(width: 6),
         _ThemeMenuButton(
           currentIndex: themeIndex,
           options: themeOptions,
