@@ -90,8 +90,6 @@ class _HoverReveal extends StatelessWidget {
 
 class _TopMenuPill extends StatelessWidget {
   const _TopMenuPill({
-    required this.title,
-    required this.dirty,
     required this.onNew,
     required this.onOpen,
     required this.onSave,
@@ -105,8 +103,6 @@ class _TopMenuPill extends StatelessWidget {
     required this.onQuit,
   });
 
-  final String title;
-  final bool dirty;
   final VoidCallback onNew;
   final VoidCallback onOpen;
   final VoidCallback onSave;
@@ -121,37 +117,10 @@ class _TopMenuPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
-    final style = Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: colors.textMuted.withValues(alpha: 0.92),
-          letterSpacing: 0.2,
-        );
-
     return _ChromePill(
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('Writer', style: style?.copyWith(color: colors.text.withValues(alpha: 0.9))),
-          const SizedBox(width: 10),
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(
-              color: dirty ? colors.accent.withValues(alpha: 0.9) : colors.borderSoft,
-              borderRadius: BorderRadius.circular(99),
-            ),
-          ),
-          const SizedBox(width: 10),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Text(
-              title,
-              style: style,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 10),
           _MenuIconButton(icon: Icons.note_add_rounded, tooltip: 'New (⌘N)', onPressed: onNew),
           _MenuIconButton(icon: Icons.folder_open_rounded, tooltip: 'Open (⌘O)', onPressed: onOpen),
           _MenuIconButton(icon: Icons.save_rounded, tooltip: 'Save (⌘S)', onPressed: onSave),
@@ -956,7 +925,7 @@ class _FontSizeMenu extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       height: 28,
       child: Center(
-        child: Text('${option.toStringAsFixed(0)}px'),
+        child: Text(option.toStringAsFixed(0)),
       ),
     );
   }
@@ -1183,7 +1152,7 @@ class _FontSizePill extends StatelessWidget {
           children: [
             const Icon(Icons.format_size_rounded, size: 16),
             const SizedBox(width: 6),
-            Text('${value.toStringAsFixed(0)}px', style: style),
+            Text(value.toStringAsFixed(0), style: style),
           ],
         ),
       ),
@@ -1259,6 +1228,8 @@ class _StatusBar extends StatelessWidget {
   const _StatusBar({
     required this.words,
     required this.characters,
+    required this.dirty,
+    required this.fileName,
     required this.themeIndex,
     required this.themeOptions,
     required this.themeNames,
@@ -1281,6 +1252,8 @@ class _StatusBar extends StatelessWidget {
 
   final int words;
   final int characters;
+  final bool dirty;
+  final String fileName;
   final int themeIndex;
   final List<ZenThemeColors> themeOptions;
   final List<String> themeNames;
@@ -1328,6 +1301,31 @@ class _StatusBar extends StatelessWidget {
           onMenuClosed: onWeatherMenuClosed,
         ),
         const Spacer(),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (dirty)
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: colors.accent.withValues(alpha: 0.9),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            if (dirty) const SizedBox(width: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: Text(
+                fileName,
+                style: style,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(width: 10),
         _FolderPill(
           label: folderTag(writingFolder, 1),
           onPressed: onChangeFolder,

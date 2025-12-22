@@ -1222,8 +1222,6 @@ class _EditorScreenState extends State<EditorScreen> {
                           child: Padding(
                             padding: const EdgeInsets.only(right: 12),
                             child: _TopMenuPill(
-                              title: _displayName,
-                              dirty: _dirty,
                               onNew: _newDocument,
                               onOpen: _openDocument,
                               onSave: () => _saveDocument(saveAs: false),
@@ -1274,6 +1272,8 @@ class _EditorScreenState extends State<EditorScreen> {
                             return _StatusBar(
                               words: metrics.words,
                               characters: metrics.characters,
+                              dirty: _dirty,
+                              fileName: _displayName,
                               themeIndex: widget.themeIndex,
                               themeOptions: widget.themeOptions,
                               themeNames: widget.themeNames,
