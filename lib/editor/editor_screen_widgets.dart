@@ -22,6 +22,35 @@ class _VignetteOverlay extends StatelessWidget {
   }
 }
 
+class _FocusDimmingOverlay extends StatelessWidget {
+  const _FocusDimmingOverlay({required this.active});
+
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+        opacity: active ? 1 : 0,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: const Alignment(0.0, -0.2),
+              radius: 1.1,
+              colors: [
+                Colors.transparent,
+                Colors.black.withValues(alpha: 0.28),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ZenBackdrop extends StatelessWidget {
   const _ZenBackdrop({this.enabled});
 
@@ -43,9 +72,10 @@ class _ZenBackdropAnimated extends StatefulWidget {
 }
 
 class _ZenBackdropAnimatedState extends State<_ZenBackdropAnimated>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _drift;
+  late final AnimationController _bandController;
 
   @override
   void initState() {
@@ -54,12 +84,18 @@ class _ZenBackdropAnimatedState extends State<_ZenBackdropAnimated>
       vsync: this,
       duration: const Duration(seconds: 28),
     );
+    _bandController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 60),
+    );
     _drift = CurvedAnimation(parent: _controller, curve: Curves.easeInOutSine);
     final enabled = widget.enabled ?? true;
     if (enabled) {
       _controller.repeat(reverse: true);
+      _bandController.repeat();
     } else {
       _controller.value = 0.5;
+      _bandController.value = 0.0;
     }
   }
 
@@ -71,15 +107,19 @@ class _ZenBackdropAnimatedState extends State<_ZenBackdropAnimated>
     if (wasEnabled == enabled) return;
     if (enabled) {
       _controller.repeat(reverse: true);
+      _bandController.repeat();
     } else {
       _controller.stop();
       _controller.value = 0.5;
+      _bandController.stop();
+      _bandController.value = 0.0;
     }
   }
 
   @override
   void dispose() {
     _controller.dispose();
+    _bandController.dispose();
     super.dispose();
   }
 
@@ -87,7 +127,7 @@ class _ZenBackdropAnimatedState extends State<_ZenBackdropAnimated>
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
     return AnimatedBuilder(
-      animation: _drift,
+      animation: Listenable.merge([_drift, _bandController]),
       builder: (context, _) {
         final t = _drift.value;
         final center = Alignment(
@@ -99,31 +139,55 @@ class _ZenBackdropAnimatedState extends State<_ZenBackdropAnimated>
           colors.accent.withValues(alpha: 0.12),
           0.4,
         )!;
+        final bandT = _bandController.value;
+        final bandStrength = math.sin(math.pi * bandT);
+        final bandAlpha = bandStrength * bandStrength * 0.12;
+        final bandShift = lerpDouble(-1.1, 1.1, bandT)!;
 
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.background,
-            gradient: RadialGradient(
-              center: center,
-              radius: 1.28,
-              colors: [
-                glow,
-                colors.background,
-              ],
-            ),
-          ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment(0.0, lerpDouble(-0.2, 0.1, t)!),
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.transparent,
-                  Colors.black.withValues(alpha: 0.35),
-                ],
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.background,
+                gradient: RadialGradient(
+                  center: center,
+                  radius: 1.28,
+                  colors: [
+                    glow,
+                    colors.background,
+                  ],
+                ),
               ),
             ),
-          ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment(0.0, lerpDouble(-0.2, 0.1, t)!),
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.transparent,
+                    Colors.black.withValues(alpha: 0.35),
+                  ],
+                ),
+              ),
+            ),
+            if ((widget.enabled ?? true) && bandAlpha > 0.001)
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment(-1.0 + bandShift, -1.0),
+                    end: Alignment(1.0 + bandShift, 1.0),
+                    colors: [
+                      Colors.transparent,
+                      colors.accent2.withValues(alpha: bandAlpha),
+                      Colors.transparent,
+                    ],
+                    stops: const [0.0, 0.5, 1.0],
+                  ),
+                ),
+              ),
+          ],
         );
       },
     );
@@ -1495,7 +1559,7 @@ class _StatusBar extends StatelessWidget {
         const SizedBox(width: 6),
         _StatusIconButton(
           icon: ambientEnabled ? Icons.blur_on_rounded : Icons.blur_off_rounded,
-          tooltip: ambientEnabled ? 'Ambient drift on' : 'Ambient drift off',
+          tooltip: ambientEnabled ? 'Ambient mode on' : 'Ambient mode off',
           onPressed: onToggleAmbient,
         ),
         const SizedBox(width: 6),

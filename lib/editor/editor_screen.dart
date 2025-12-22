@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -38,7 +39,7 @@ class EditorScreen extends StatefulWidget {
   State<EditorScreen> createState() => _EditorScreenState();
 }
 
-class _EditorScreenState extends State<EditorScreen> {
+class _EditorScreenState extends State<EditorScreen> with SingleTickerProviderStateMixin {
   static const MethodChannel _windowChannel = MethodChannel('writer/window');
   static const double _drawerWidth = 280;
   static const String _metaTypeKey = 'type';
@@ -58,6 +59,8 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Timer? _topChromeHideTimer;
   Timer? _bottomChromeHideTimer;
+  Timer? _typingIdleTimer;
+  Timer? _inkTimer;
   bool _topChromeVisible = false;
   bool _bottomChromeVisible = false;
   bool _topChromePinned = false;
@@ -88,6 +91,9 @@ class _EditorScreenState extends State<EditorScreen> {
   late final WeatherController _weatherController;
   bool _weatherMenuOpen = false;
   bool _ambientShiftEnabled = true;
+  bool _isTyping = false;
+  String _lastInkText = '';
+  AnimationController? _ambientController;
 
   String? _filePath;
   bool _dirty = false;
@@ -120,9 +126,19 @@ class _EditorScreenState extends State<EditorScreen> {
   void initState() {
     super.initState();
     _controller.addListener(_onTextChanged);
+    _lastInkText = _controller.text;
     _editorFocus.addListener(() {
       if (mounted) setState(() {});
     });
+    _ambientController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 28),
+    );
+    if (_ambientShiftEnabled) {
+      _ambientController?.repeat(reverse: true);
+    } else {
+      _ambientController?.value = 0.5;
+    }
     _weatherController = WeatherController(service: WeatherService());
     _weatherController.addListener(() {
       if (mounted) setState(() {});
@@ -140,11 +156,23 @@ class _EditorScreenState extends State<EditorScreen> {
     _metricsDebounce?.cancel();
     _topChromeHideTimer?.cancel();
     _bottomChromeHideTimer?.cancel();
+    _typingIdleTimer?.cancel();
+    _inkTimer?.cancel();
+    _ambientController?.dispose();
     _controller.dispose();
+    _editorFocus.unfocus();
     _editorFocus.dispose();
     _metricsNotifier.dispose();
     _weatherController.dispose();
     super.dispose();
+  }
+
+  @override
+  void deactivate() {
+    if (_editorFocus.hasFocus) {
+      _editorFocus.unfocus();
+    }
+    super.deactivate();
   }
 
   void _onTextChanged() {
@@ -154,8 +182,76 @@ class _EditorScreenState extends State<EditorScreen> {
     if (_dirty != hasUnsaved) {
       setState(() => _dirty = hasUnsaved);
     }
+    if (_ambientShiftEnabled) {
+      _handleTypingActivity();
+      _registerInkChange(text);
+    } else {
+      _lastInkText = text;
+    }
     _metricsDebounce?.cancel();
     _metricsDebounce = Timer(const Duration(milliseconds: 120), _recomputeMetrics);
+  }
+
+  void _handleTypingActivity() {
+    if (!_isTyping) {
+      setState(() => _isTyping = true);
+    }
+    _typingIdleTimer?.cancel();
+    _typingIdleTimer = Timer(const Duration(milliseconds: 1100), () {
+      if (!mounted) return;
+      setState(() => _isTyping = false);
+    });
+  }
+
+  void _registerInkChange(String nextText) {
+    final prev = _lastInkText;
+    if (prev == nextText) return;
+    if (nextText.length > prev.length) {
+      final prefix = _commonPrefixLength(prev, nextText);
+      final suffix = _commonSuffixLength(prev, nextText, prefix);
+      final inserted = nextText.length - prev.length;
+      if (inserted > 0 && prefix + suffix + inserted <= nextText.length) {
+        _controller.registerInkRange(prefix, inserted);
+        _startInkTimer();
+      }
+    }
+    _lastInkText = nextText;
+  }
+
+  void _startInkTimer() {
+    if (_inkTimer?.isActive == true) return;
+    _inkTimer = Timer.periodic(const Duration(milliseconds: 33), (_) {
+      final active = _controller.tickInkRanges();
+      if (active) {
+        _controller.notifyListeners();
+      } else {
+        _inkTimer?.cancel();
+        _inkTimer = null;
+      }
+    });
+  }
+
+  int _commonPrefixLength(String a, String b) {
+    final max = a.length < b.length ? a.length : b.length;
+    var i = 0;
+    while (i < max && a.codeUnitAt(i) == b.codeUnitAt(i)) {
+      i++;
+    }
+    return i;
+  }
+
+  int _commonSuffixLength(String a, String b, int prefix) {
+    final aLen = a.length;
+    final bLen = b.length;
+    final max = aLen < bLen ? aLen : bLen;
+    var count = 0;
+    while (count < max - prefix) {
+      final aIndex = aLen - 1 - count;
+      final bIndex = bLen - 1 - count;
+      if (a.codeUnitAt(aIndex) != b.codeUnitAt(bIndex)) break;
+      count++;
+    }
+    return count;
   }
 
   void _recomputeMetrics() {
@@ -862,7 +958,25 @@ class _EditorScreenState extends State<EditorScreen> {
 
   void _toggleBold() => _applyOrToggleMarker('**', isTypingOn: _typingBold, setTyping: (v) => _typingBold = v);
   void _toggleItalic() => _applyOrToggleMarker('*', isTypingOn: _typingItalic, setTyping: (v) => _typingItalic = v);
-  void _toggleAmbientShift() => setState(() => _ambientShiftEnabled = !_ambientShiftEnabled);
+  void _toggleAmbientShift() {
+    setState(() {
+      _ambientShiftEnabled = !_ambientShiftEnabled;
+      if (!_ambientShiftEnabled) {
+        _isTyping = false;
+      }
+    });
+    if (_ambientShiftEnabled) {
+      _ambientController?.repeat(reverse: true);
+    } else {
+      _ambientController?.stop();
+      _ambientController?.value = 0.5;
+      _typingIdleTimer?.cancel();
+      _inkTimer?.cancel();
+    }
+  }
+
+  Animation<double> get _ambientAnimation =>
+      _ambientController ?? kAlwaysCompleteAnimation;
 
   void _applyOrToggleMarker(
     String marker, {
@@ -1140,110 +1254,144 @@ class _EditorScreenState extends State<EditorScreen> {
       shortcuts: shortcuts,
       child: Actions(
         actions: actions,
-        child: Focus(
-          autofocus: true,
-          child: Scaffold(
-            body: Stack(
-              fit: StackFit.expand,
-              children: [
-                RepaintBoundary(child: _ZenBackdrop(enabled: _ambientShiftEnabled)),
-                const RepaintBoundary(child: NoiseOverlay(opacity: 0.07, density: 1.0)),
-                const RepaintBoundary(child: _VignetteOverlay()),
-                _BrowseDrawer(
-                  open: _browserOpen,
-                  width: _drawerWidth,
-                  writingFolder: _writingFolder,
-                  loading: _loadingTree,
-                  nodes: _rootNodes,
-                  expandedDirs: _expandedDirs,
-                  childrenCache: _childrenCache,
-                  onToggleDir: _toggleDir,
-                  onOpenFile: _openDocumentAtPath,
-                  onDeleteFile: _deleteFile,
-                  onRefresh: _loadRootNodes,
-                  onClose: () => setState(() => _browserOpen = false),
-                  onChangeFolder: _setWritingFolder,
-                ),
-                AnimatedPadding(
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOutCubic,
+        child: Scaffold(
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              RepaintBoundary(child: _ZenBackdrop(enabled: _ambientShiftEnabled)),
+              AnimatedBuilder(
+                animation: _ambientAnimation,
+                builder: (context, _) {
+                  final t = _ambientAnimation.value;
+                  final wave = 0.5 + 0.5 * math.sin(t * math.pi * 2);
+                  final opacity = _ambientShiftEnabled ? 0.05 + (0.03 * wave) : 0.06;
+                  return RepaintBoundary(child: NoiseOverlay(opacity: opacity, density: 1.0));
+                },
+              ),
+              const RepaintBoundary(child: _VignetteOverlay()),
+              RepaintBoundary(
+                child: _FocusDimmingOverlay(active: _ambientShiftEnabled && _isTyping),
+              ),
+              _BrowseDrawer(
+                open: _browserOpen,
+                width: _drawerWidth,
+                writingFolder: _writingFolder,
+                loading: _loadingTree,
+                nodes: _rootNodes,
+                expandedDirs: _expandedDirs,
+                childrenCache: _childrenCache,
+                onToggleDir: _toggleDir,
+                onOpenFile: _openDocumentAtPath,
+                onDeleteFile: _deleteFile,
+                onRefresh: _loadRootNodes,
+                onClose: () => setState(() => _browserOpen = false),
+                onChangeFolder: _setWritingFolder,
+              ),
+              AnimatedPadding(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
                   padding: EdgeInsets.fromLTRB(_browserOpen ? _drawerWidth + 16 : 16, 16, 16, 16),
                   child: LayoutBuilder(
                     builder: (context, constraints) {
-                      if (_startupBlocking) {
-                        return const SizedBox.shrink();
-                      }
-                      final available = constraints.maxWidth;
-                      final maxWidth = isList
-                          ? (_listMaxWidth <= 0
-                              ? available
-                              : _listMaxWidth.clamp(540, available))
-                              .toDouble()
-                          : available.toDouble();
-                      const chromeInset = 56.0;
-                      final topInset = constraints.maxHeight * 0.09;
-                      final contentTop = (topInset < 60 ? 60.0 : topInset) +
-                          (_topChromePinned ? chromeInset : 0);
-                      final bottomInset = 22.0 + (_bottomChromePinned ? chromeInset : 0.0);
-                      return Align(
-                        alignment: Alignment.topCenter,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: maxWidth),
-                          child: RepaintBoundary(
-                            child: Padding(
-                              padding: EdgeInsets.fromLTRB(72, contentTop, 72, bottomInset),
-                              child: TextField(
-                                controller: _controller,
-                                focusNode: _editorFocus,
-                                maxLines: null,
-                                expands: true,
-                                keyboardType: TextInputType.multiline,
-                                textAlignVertical: TextAlignVertical.top,
-                                strutStyle: StrutStyle(
-                                  fontSize: _fontSize,
-                                  height: _lineHeight,
-                                  forceStrutHeight: true,
-                                ),
-                                autocorrect: false,
-                                enableSuggestions: false,
-                                decoration: const InputDecoration(
-                                  border: InputBorder.none,
-                                ),
-                                style: editorStyle,
-                                cursorWidth: 1.6,
-                                cursorHeight: cursorHeight,
-                              ),
+                    final available = constraints.maxWidth;
+                    final maxWidth = isList
+                        ? (_listMaxWidth <= 0
+                            ? available
+                            : _listMaxWidth.clamp(540, available))
+                            .toDouble()
+                        : available.toDouble();
+                    const chromeInset = 56.0;
+                    final topInset = constraints.maxHeight * 0.09;
+                    final contentTop = (topInset < 60 ? 60.0 : topInset) +
+                        (_topChromePinned ? chromeInset : 0);
+                    final bottomInset = 22.0 + (_bottomChromePinned ? chromeInset : 0.0);
+                    final editor = Align(
+                      alignment: Alignment.topCenter,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: maxWidth),
+                        child: RepaintBoundary(
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(72, contentTop, 72, bottomInset),
+                            child: AnimatedBuilder(
+                              animation: _ambientAnimation,
+                              builder: (context, _) {
+                                final t = _ambientAnimation.value;
+                                final wave = 0.5 + 0.5 * math.sin(t * math.pi * 2);
+                                final cursorColor = _ambientShiftEnabled
+                                    ? Color.lerp(
+                                        colors.cursor,
+                                        colors.accent,
+                                        0.12 * wave,
+                                      )!
+                                    : colors.cursor;
+                                return TextField(
+                                  controller: _controller,
+                                  focusNode: _editorFocus,
+                                  maxLines: null,
+                                  expands: true,
+                                  keyboardType: TextInputType.multiline,
+                                  textAlignVertical: TextAlignVertical.top,
+                                  strutStyle: StrutStyle(
+                                    fontSize: _fontSize,
+                                    height: _lineHeight,
+                                    forceStrutHeight: true,
+                                  ),
+                                  autocorrect: false,
+                                  enableSuggestions: false,
+                                  decoration: const InputDecoration(
+                                    border: InputBorder.none,
+                                  ),
+                                  style: editorStyle,
+                                  cursorWidth: 1.6,
+                                  cursorHeight: cursorHeight,
+                                  cursorColor: cursorColor,
+                                );
+                              },
                             ),
                           ),
                         ),
-                      );
-                    },
-                  ),
+                      ),
+                    );
+                    return Visibility(
+                      visible: !_startupBlocking,
+                      maintainState: true,
+                      maintainAnimation: true,
+                      child: IgnorePointer(
+                        ignoring: _startupBlocking,
+                        child: editor,
+                      ),
+                    );
+                  },
                 ),
+              ),
 
-                // Top activation strip.
-                Positioned(
-                  top: 0,
-                  left: _browserOpen ? _drawerWidth : 0,
-                  right: 0,
-                  height: 16,
-                  child: MouseRegion(
-                    onEnter: (_) => _showTopChrome(),
-                    onExit: (_) => _scheduleHideTopChrome(),
-                    child: const SizedBox.expand(),
-                  ),
+              // Top activation strip.
+              Positioned(
+                top: 0,
+                left: _browserOpen ? _drawerWidth : 0,
+                right: 0,
+                height: 16,
+                child: MouseRegion(
+                  onEnter: (_) => _showTopChrome(),
+                  onExit: (_) => _scheduleHideTopChrome(),
+                  child: const SizedBox.expand(),
                 ),
-                // Top menu (hover-revealed).
-                Positioned(
-                  top: 10,
-                  left: _browserOpen ? _drawerWidth : 0,
-                  right: 0,
-                  child: MouseRegion(
-                    onEnter: (_) => _showTopChrome(),
-                    onExit: (_) => _scheduleHideTopChrome(),
-                    child: Stack(
-                      children: [
-                        _HoverReveal(
+              ),
+              // Top menu (hover-revealed).
+              Positioned(
+                top: 10,
+                left: _browserOpen ? _drawerWidth : 0,
+                right: 0,
+                child: MouseRegion(
+                  onEnter: (_) => _showTopChrome(),
+                  onExit: (_) => _scheduleHideTopChrome(),
+                  child: Stack(
+                    children: [
+                      AnimatedOpacity(
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic,
+                        opacity: _ambientShiftEnabled && _isTyping ? 0.6 : 1,
+                        child: _HoverReveal(
                           visible: _topChromeVisible || _topChromePinned,
                           alignment: Alignment.topLeft,
                           child: Padding(
@@ -1252,23 +1400,23 @@ class _EditorScreenState extends State<EditorScreen> {
                               constraints: const BoxConstraints(maxWidth: 620),
                               child: SingleChildScrollView(
                                 scrollDirection: Axis.horizontal,
-                            child: _FormatMenuPill(
-                              fontSize: _fontSize,
-                              lineHeight: _lineHeight,
-                              bold: _typingBold,
-                              italic: _typingItalic,
-                              fontFamily: _fontFamily,
-                              fontChoices: _fontChoices,
-                              onFontFamilySelected: _setFontFamily,
-                              isList: isList,
-                              listMaxWidth: _listMaxWidth,
-                              onListWidthAuto: () => setState(() => _listMaxWidth = 0),
-                              onListWidthChanged: (value) => setState(() => _listMaxWidth = value),
-                              onLineHeightMenuOpen: _onLineHeightMenuOpen,
-                              onLineHeightMenuClosed: _onLineHeightMenuClosed,
-                              onFontSizeMenuOpen: _onFontSizeMenuOpen,
-                              onFontSizeMenuClosed: _onFontSizeMenuClosed,
-                              onFontSizeSelected: _setFontSize,
+                                child: _FormatMenuPill(
+                                  fontSize: _fontSize,
+                                  lineHeight: _lineHeight,
+                                  bold: _typingBold,
+                                  italic: _typingItalic,
+                                  fontFamily: _fontFamily,
+                                  fontChoices: _fontChoices,
+                                  onFontFamilySelected: _setFontFamily,
+                                  isList: isList,
+                                  listMaxWidth: _listMaxWidth,
+                                  onListWidthAuto: () => setState(() => _listMaxWidth = 0),
+                                  onListWidthChanged: (value) => setState(() => _listMaxWidth = value),
+                                  onLineHeightMenuOpen: _onLineHeightMenuOpen,
+                                  onLineHeightMenuClosed: _onLineHeightMenuClosed,
+                                  onFontSizeMenuOpen: _onFontSizeMenuOpen,
+                                  onFontSizeMenuClosed: _onFontSizeMenuClosed,
+                                  onFontSizeSelected: _setFontSize,
                                   onLineHeightSelected: _setLineHeight,
                                   onToggleBold: _toggleBold,
                                   onToggleItalic: _toggleItalic,
@@ -1278,7 +1426,12 @@ class _EditorScreenState extends State<EditorScreen> {
                             ),
                           ),
                         ),
-                        _HoverReveal(
+                      ),
+                      AnimatedOpacity(
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic,
+                        opacity: _ambientShiftEnabled && _isTyping ? 0.6 : 1,
+                        child: _HoverReveal(
                           visible: _topChromeVisible || _topChromePinned,
                           alignment: Alignment.topRight,
                           child: Padding(
@@ -1300,31 +1453,36 @@ class _EditorScreenState extends State<EditorScreen> {
                             ),
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
+              ),
 
-                // Bottom activation strip.
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: 18,
-                  child: MouseRegion(
-                    onEnter: (_) => _showBottomChrome(),
-                    onExit: (_) => _scheduleHideBottomChrome(),
-                    child: const SizedBox.expand(),
-                  ),
+              // Bottom activation strip.
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 18,
+                child: MouseRegion(
+                  onEnter: (_) => _showBottomChrome(),
+                  onExit: (_) => _scheduleHideBottomChrome(),
+                  child: const SizedBox.expand(),
                 ),
-                // Bottom status + shortcuts (hover-revealed).
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 12,
-                  child: MouseRegion(
-                    onEnter: (_) => _showBottomChrome(),
-                    onExit: (_) => _scheduleHideBottomChrome(),
+              ),
+              // Bottom status + shortcuts (hover-revealed).
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 12,
+                child: MouseRegion(
+                  onEnter: (_) => _showBottomChrome(),
+                  onExit: (_) => _scheduleHideBottomChrome(),
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    opacity: _ambientShiftEnabled && _isTyping ? 0.6 : 1,
                     child: _HoverReveal(
                       visible: _bottomChromeVisible || _bottomChromePinned,
                       alignment: Alignment.bottomCenter,
@@ -1367,8 +1525,8 @@ class _EditorScreenState extends State<EditorScreen> {
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
