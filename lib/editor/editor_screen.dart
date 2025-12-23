@@ -61,6 +61,7 @@ class _EditorScreenState extends State<EditorScreen> with SingleTickerProviderSt
   Timer? _bottomChromeHideTimer;
   Timer? _typingIdleTimer;
   Timer? _inkTimer;
+  Timer? _clockTimer;
   bool _topChromeVisible = false;
   bool _bottomChromeVisible = false;
   bool _topChromePinned = false;
@@ -76,7 +77,7 @@ class _EditorScreenState extends State<EditorScreen> with SingleTickerProviderSt
   double _lineHeight = _baseLineHeight;
   bool _typingBold = false;
   bool _typingItalic = false;
-  String _fontFamily = _fontChoices[1];
+  String _fontFamily = _fontChoices[0];
   double _listMaxWidth = 0;
 
   static const List<String> _fontChoices = [
@@ -93,6 +94,7 @@ class _EditorScreenState extends State<EditorScreen> with SingleTickerProviderSt
   bool _ambientShiftEnabled = true;
   bool _isTyping = false;
   String _lastInkText = '';
+  String _clockLabel = '';
   AnimationController? _ambientController;
 
   String? _filePath;
@@ -143,6 +145,8 @@ class _EditorScreenState extends State<EditorScreen> with SingleTickerProviderSt
     _weatherController.addListener(() {
       if (mounted) setState(() {});
     });
+    _updateClock();
+    _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) => _updateClock());
     _recomputeMetrics();
     _resetMetadata();
     _loadConfig();
@@ -158,6 +162,7 @@ class _EditorScreenState extends State<EditorScreen> with SingleTickerProviderSt
     _bottomChromeHideTimer?.cancel();
     _typingIdleTimer?.cancel();
     _inkTimer?.cancel();
+    _clockTimer?.cancel();
     _ambientController?.dispose();
     _controller.dispose();
     _editorFocus.unfocus();
@@ -275,6 +280,9 @@ class _EditorScreenState extends State<EditorScreen> with SingleTickerProviderSt
       });
     }
     await _refreshRecentTitles(limit: 5);
+    if (config.themeIndex >= 0 && config.themeIndex < widget.themeOptions.length) {
+      widget.onThemeSelected(config.themeIndex);
+    }
     _weatherController.updateFromConfig(
       locations: config.weatherLocations,
       selectedId: config.weatherSelectedId,
@@ -296,6 +304,7 @@ class _EditorScreenState extends State<EditorScreen> with SingleTickerProviderSt
         recentFiles: _recentFiles,
         weatherLocations: _weatherController.locations,
         weatherSelectedId: _weatherController.selectedId,
+        themeIndex: widget.themeIndex,
       ),
     );
   }
@@ -420,6 +429,22 @@ class _EditorScreenState extends State<EditorScreen> with SingleTickerProviderSt
       await _windowChannel.invokeMethod('maximize');
     } catch (e) {
       _showToast('Could not resize the window. ${e.runtimeType}');
+    }
+  }
+
+  Future<void> _tileLeftWindow() async {
+    try {
+      await _windowChannel.invokeMethod('tileLeft');
+    } catch (e) {
+      _showToast('Could not tile the window. ${e.runtimeType}');
+    }
+  }
+
+  Future<void> _tileRightWindow() async {
+    try {
+      await _windowChannel.invokeMethod('tileRight');
+    } catch (e) {
+      _showToast('Could not tile the window. ${e.runtimeType}');
     }
   }
 
@@ -956,6 +981,23 @@ class _EditorScreenState extends State<EditorScreen> with SingleTickerProviderSt
     setState(() => _fontFamily = value);
   }
 
+  void _onThemeSelected(int index) {
+    widget.onThemeSelected(index);
+    _saveThemeIndex(index);
+  }
+
+  Future<void> _saveThemeIndex(int index) async {
+    await _configStore.save(
+      EditorConfig(
+        writingFolder: _writingFolder,
+        recentFiles: _recentFiles,
+        weatherLocations: _weatherController.locations,
+        weatherSelectedId: _weatherController.selectedId,
+        themeIndex: index,
+      ),
+    );
+  }
+
   void _toggleBold() => _applyOrToggleMarker('**', isTypingOn: _typingBold, setTyping: (v) => _typingBold = v);
   void _toggleItalic() => _applyOrToggleMarker('*', isTypingOn: _typingItalic, setTyping: (v) => _typingItalic = v);
   void _toggleAmbientShift() {
@@ -977,6 +1019,17 @@ class _EditorScreenState extends State<EditorScreen> with SingleTickerProviderSt
 
   Animation<double> get _ambientAnimation =>
       _ambientController ?? kAlwaysCompleteAnimation;
+
+  void _updateClock() {
+    final now = DateTime.now();
+    var hour = now.hour % 12;
+    if (hour == 0) hour = 12;
+    final minutes = now.minute.toString().padLeft(2, '0');
+    final next = '$hour:$minutes';
+    if (next != _clockLabel && mounted) {
+      setState(() => _clockLabel = next);
+    }
+  }
 
   void _applyOrToggleMarker(
     String marker, {
@@ -1442,6 +1495,8 @@ class _EditorScreenState extends State<EditorScreen> with SingleTickerProviderSt
                               onSave: () => _saveDocument(saveAs: false),
                               onSaveAs: () => _saveDocument(saveAs: true),
                               onMaximize: _maximizeWindow,
+                              onTileLeft: _tileLeftWindow,
+                              onTileRight: _tileRightWindow,
                               onRestore: _restoreWindow,
                               onToggleBrowser: () => setState(() => _browserOpen = !_browserOpen),
                               recentEntries: _recentEntries,
@@ -1503,13 +1558,14 @@ class _EditorScreenState extends State<EditorScreen> with SingleTickerProviderSt
                               themeIndex: widget.themeIndex,
                               themeOptions: widget.themeOptions,
                               themeNames: widget.themeNames,
-                              onThemeSelected: widget.onThemeSelected,
+                              onThemeSelected: _onThemeSelected,
                               onThemeMenuOpen: _onThemeMenuOpen,
                               onThemeMenuClosed: _onThemeMenuClosed,
                               weather: _weatherController.weather,
                               weatherLoading: _weatherController.loading,
                               weatherLocations: _weatherController.locations,
                               selectedWeatherId: _weatherController.selectedId,
+                              clockLabel: _clockLabel,
                               onWeatherSelected: _setWeatherLocation,
                               onWeatherRefresh: _refreshWeather,
                               onWeatherAdd: _promptAddWeatherLocation,

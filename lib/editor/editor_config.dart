@@ -10,24 +10,28 @@ class EditorConfig {
     required this.recentFiles,
     required this.weatherLocations,
     required this.weatherSelectedId,
+    required this.themeIndex,
   });
 
   final String writingFolder;
   final List<String> recentFiles;
   final List<WeatherLocation> weatherLocations;
   final String? weatherSelectedId;
+  final int themeIndex;
 
   EditorConfig copyWith({
     String? writingFolder,
     List<String>? recentFiles,
     List<WeatherLocation>? weatherLocations,
     String? weatherSelectedId,
+    int? themeIndex,
   }) {
     return EditorConfig(
       writingFolder: writingFolder ?? this.writingFolder,
       recentFiles: recentFiles ?? this.recentFiles,
       weatherLocations: weatherLocations ?? this.weatherLocations,
       weatherSelectedId: weatherSelectedId ?? this.weatherSelectedId,
+      themeIndex: themeIndex ?? this.themeIndex,
     );
   }
 }
@@ -61,6 +65,7 @@ class EditorConfigStore {
         recentFiles: [],
         weatherLocations: [],
         weatherSelectedId: null,
+        themeIndex: 1,
       );
     }
 
@@ -81,11 +86,13 @@ class EditorConfigStore {
         }
       }
       final weatherSelected = data['weatherSelected'] as String?;
+      final themeIndex = data['themeIndex'] as int?;
       return EditorConfig(
         writingFolder: folder?.trim().isNotEmpty == true ? normalizePath(folder!.trim()) : '',
         recentFiles: recent,
         weatherLocations: weatherLocations,
         weatherSelectedId: weatherSelected,
+        themeIndex: themeIndex ?? 1,
       );
     } catch (_) {
       return const EditorConfig(
@@ -93,6 +100,7 @@ class EditorConfigStore {
         recentFiles: [],
         weatherLocations: [],
         weatherSelectedId: null,
+        themeIndex: 1,
       );
     }
   }
@@ -105,6 +113,7 @@ class EditorConfigStore {
       'recentFiles': config.recentFiles,
       'weatherLocations': config.weatherLocations.map((loc) => loc.toJson()).toList(),
       'weatherSelected': config.weatherSelectedId,
+      'themeIndex': config.themeIndex,
     };
     await configFile.writeAsString(jsonEncode(payload));
   }

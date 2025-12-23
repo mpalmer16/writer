@@ -233,6 +233,8 @@ class _TopMenuPill extends StatelessWidget {
     required this.onSave,
     required this.onSaveAs,
     required this.onMaximize,
+    required this.onTileLeft,
+    required this.onTileRight,
     required this.onRestore,
     required this.onToggleBrowser,
     required this.recentEntries,
@@ -248,6 +250,8 @@ class _TopMenuPill extends StatelessWidget {
   final VoidCallback onSave;
   final VoidCallback onSaveAs;
   final VoidCallback onMaximize;
+  final VoidCallback onTileLeft;
+  final VoidCallback onTileRight;
   final VoidCallback onRestore;
   final VoidCallback onToggleBrowser;
   final List<_RecentEntry> recentEntries;
@@ -290,10 +294,10 @@ class _TopMenuPill extends StatelessWidget {
             tooltip: pinned ? 'Auto-hide menu' : 'Keep menu open',
             onPressed: onTogglePinned,
           ),
-          _MenuIconButton(
-            icon: Icons.add_rounded,
-            tooltip: 'Expand',
-            onPressed: onMaximize,
+          _ExpandMenuButton(
+            onMaximize: onMaximize,
+            onTileLeft: onTileLeft,
+            onTileRight: onTileRight,
           ),
           _MenuIconButton(
             icon: Icons.remove_rounded,
@@ -390,6 +394,8 @@ class _MenuIconButton extends StatelessWidget {
 
 enum _OpenMenuAction { openDialog }
 
+enum _ExpandMenuAction { full, left, right }
+
 class _OpenMenuButton extends StatelessWidget {
   const _OpenMenuButton({
     required this.recentEntries,
@@ -461,6 +467,58 @@ class _MenuIconShell extends StatelessWidget {
         padding: const EdgeInsets.all(8),
         child: Icon(icon, size: 18, color: colors.textMuted.withValues(alpha: 0.92)),
       ),
+    );
+  }
+}
+
+class _ExpandMenuButton extends StatelessWidget {
+  const _ExpandMenuButton({
+    required this.onMaximize,
+    required this.onTileLeft,
+    required this.onTileRight,
+  });
+
+  final VoidCallback onMaximize;
+  final VoidCallback onTileLeft;
+  final VoidCallback onTileRight;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<ZenThemeColors>() ?? ZenThemeColors.fallback;
+    return PopupMenuButton<_ExpandMenuAction>(
+      tooltip: 'Expand',
+      offset: const Offset(0, 36),
+      color: colors.surface2.withValues(alpha: 0.96),
+      onSelected: (value) {
+        switch (value) {
+          case _ExpandMenuAction.full:
+            onMaximize();
+            break;
+          case _ExpandMenuAction.left:
+            onTileLeft();
+            break;
+          case _ExpandMenuAction.right:
+            onTileRight();
+            break;
+        }
+      },
+      itemBuilder: (context) {
+        return const [
+          PopupMenuItem(
+            value: _ExpandMenuAction.full,
+            child: Text('Fill screen'),
+          ),
+          PopupMenuItem(
+            value: _ExpandMenuAction.left,
+            child: Text('Tile left'),
+          ),
+          PopupMenuItem(
+            value: _ExpandMenuAction.right,
+            child: Text('Tile right'),
+          ),
+        ];
+      },
+      child: const _MenuIconShell(icon: Icons.add_rounded),
     );
   }
 }
@@ -648,6 +706,7 @@ class _WeatherMenuButton extends StatelessWidget {
     required this.loading,
     required this.locations,
     required this.selectedId,
+    required this.clockLabel,
     required this.onSelected,
     required this.onRefresh,
     required this.onAddLocation,
@@ -659,6 +718,7 @@ class _WeatherMenuButton extends StatelessWidget {
   final bool loading;
   final List<WeatherLocation> locations;
   final String? selectedId;
+  final String clockLabel;
   final ValueChanged<WeatherLocation> onSelected;
   final VoidCallback onRefresh;
   final VoidCallback onAddLocation;
@@ -709,6 +769,7 @@ class _WeatherMenuButton extends StatelessWidget {
           icon: _iconForWeather(weather),
           loading: loading,
           highlight: weather != null,
+          clockLabel: clockLabel,
         ),
       ),
     );
@@ -858,11 +919,13 @@ class _WeatherPill extends StatelessWidget {
     required this.icon,
     required this.loading,
     required this.highlight,
+    required this.clockLabel,
   });
 
   final IconData icon;
   final bool loading;
   final bool highlight;
+  final String clockLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -876,22 +939,39 @@ class _WeatherPill extends StatelessWidget {
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        child: SizedBox(
-          width: 16,
-          height: 16,
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 180),
-            child: loading
-                ? CircularProgressIndicator(
-                    strokeWidth: 2,
-                    valueColor: AlwaysStoppedAnimation(highlight ? accent : colors.textMuted),
-                  )
-                : Icon(
-                    icon,
-                    size: 16,
-                    color: highlight ? accent : colors.textMuted.withValues(alpha: 0.95),
-                  ),
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                child: loading
+                    ? CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation(highlight ? accent : colors.textMuted),
+                      )
+                    : Icon(
+                        icon,
+                        size: 16,
+                        color: highlight ? accent : colors.textMuted.withValues(alpha: 0.95),
+                      ),
+              ),
+            ),
+            if (clockLabel.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              Text(
+                clockLabel,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: highlight
+                          ? colors.text.withValues(alpha: 0.9)
+                          : colors.textMuted.withValues(alpha: 0.9),
+                      letterSpacing: 0.2,
+                    ),
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -1456,6 +1536,7 @@ class _StatusBar extends StatelessWidget {
     required this.weatherLoading,
     required this.weatherLocations,
     required this.selectedWeatherId,
+    required this.clockLabel,
     required this.onWeatherSelected,
     required this.onWeatherRefresh,
     required this.onWeatherAdd,
@@ -1484,6 +1565,7 @@ class _StatusBar extends StatelessWidget {
   final bool weatherLoading;
   final List<WeatherLocation> weatherLocations;
   final String? selectedWeatherId;
+  final String clockLabel;
   final ValueChanged<WeatherLocation> onWeatherSelected;
   final Future<void> Function({bool initial}) onWeatherRefresh;
   final VoidCallback onWeatherAdd;
@@ -1514,6 +1596,7 @@ class _StatusBar extends StatelessWidget {
           loading: weatherLoading,
           locations: weatherLocations,
           selectedId: selectedWeatherId,
+          clockLabel: clockLabel,
           onSelected: onWeatherSelected,
           onRefresh: () => onWeatherRefresh(),
           onAddLocation: onWeatherAdd,

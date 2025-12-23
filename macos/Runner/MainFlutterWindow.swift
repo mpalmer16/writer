@@ -29,6 +29,12 @@ class MainFlutterWindow: NSWindow {
       case "maximize":
         self?.maximizeWindow()
         result(nil)
+      case "tileLeft":
+        self?.tileWindow(side: "left")
+        result(nil)
+      case "tileRight":
+        self?.tileWindow(side: "right")
+        result(nil)
       case "restore":
         self?.restoreWindow()
         result(nil)
@@ -65,6 +71,19 @@ class MainFlutterWindow: NSWindow {
 
   private func maximizeWindow() {
     fitWindowToScreenIfNeeded(force: true)
+  }
+
+  private func tileWindow(side: String) {
+    guard let screen = screen ?? NSScreen.main else { return }
+    let visible = screen.visibleFrame
+    if !isMaximized {
+      restoreFrame = frame
+    }
+    let halfWidth = visible.width / 2
+    let x = side == "right" ? visible.minX + halfWidth : visible.minX
+    let target = NSRect(x: x, y: visible.minY, width: halfWidth, height: visible.height)
+    setFrame(target, display: true, animate: true)
+    isMaximized = true
   }
 
   private func restoreWindow() {
