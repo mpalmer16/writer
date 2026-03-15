@@ -70,7 +70,6 @@ She is here - in the space between - with
 	each word holding on
 	my hand / my heart
 ```
-```
 
 In `list` mode, the app treats metadata and body separately in the UI while preserving the file as markdown on disk.
 
